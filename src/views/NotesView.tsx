@@ -4,10 +4,10 @@ import {
 	Card,
 	Divider,
 	EmptyState,
-	FileUpload,
 	Input,
 	InputGroup,
 } from 'even-toolkit/web'
+import { FileDropZone } from '../components/FileDropZone'
 import {
 	DndContext,
 	PointerSensor,
@@ -23,7 +23,6 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { YellowButton } from '../components/YellowButton'
-import { IngestStatus as IngestStatusView } from '../components/IngestStatus'
 import {
 	setIngestStatus,
 	useIngestStatus,
@@ -39,6 +38,7 @@ import { useAppCtx } from '../state/AppContext'
 import { useAppBump, useAppState } from '../state/store'
 import { loadItems, removeItem, reorderItems } from '../store'
 import { errorDetail, friendlyMessage } from '../client/errors'
+import { classifyIngestError } from '../state/error-routing'
 import { downloadAll, downloadItem } from '../client/export'
 import { ingestFile } from '../data-stream/from-file'
 import { ingestLink } from '../data-stream/from-link'
@@ -110,11 +110,7 @@ export function NotesView() {
 			setPickedFile(null)
 		} catch (err) {
 			console.error(`ingestFile failed: ${err instanceof Error ? err.message : err}`)
-			setStatus({
-				kind: 'error',
-				message: friendlyMessage(err),
-				detail: errorDetail(err) ?? undefined,
-			})
+			setStatus({ kind: 'error', ...classifyIngestError(err) })
 		} finally {
 			await glassesApp.clearBusy()
 		}
@@ -134,11 +130,7 @@ export function NotesView() {
 			setPickedFile(null)
 		} catch (err) {
 			console.error(`ingestMarkdownRaw failed: ${err instanceof Error ? err.message : err}`)
-			setStatus({
-				kind: 'error',
-				message: friendlyMessage(err),
-				detail: errorDetail(err) ?? undefined,
-			})
+			setStatus({ kind: 'error', ...classifyIngestError(err) })
 		}
 	}, [pickedFile, handleIngestedItem])
 
@@ -174,11 +166,7 @@ export function NotesView() {
 			setUrlInput('')
 		} catch (err) {
 			console.error(`ingestLink failed: ${err instanceof Error ? err.message : err}`)
-			setStatus({
-				kind: 'error',
-				message: friendlyMessage(err),
-				detail: errorDetail(err) ?? undefined,
-			})
+			setStatus({ kind: 'error', ...classifyIngestError(err) })
 		} finally {
 			await glassesApp.clearBusy()
 		}
@@ -242,15 +230,14 @@ export function NotesView() {
 
 	return (
 		<div className="flex flex-col gap-3 p-4">
-			{/* Upload — drop zone + action buttons appear once a file is picked.
-			    Title removed; the drop zone's "Drop a file or tap to browse"
-			    label carries the affordance. The toolkit's FileUpload has a
-			    content-sized inner drop zone (icon + label + p-6) so we let
-			    the card snap to that natural height instead of trying to
-			    stretch it. */}
+			{/* Upload — drop zone fills with file details when a file is
+			    picked (custom FileDropZone instead of toolkit FileUpload's
+			    drop-zone-plus-chip layout) and action buttons appear
+			    underneath. The X in the filled state clears the file. */}
 			<Card>
-				<FileUpload
+				<FileDropZone
 					accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,.gif,text/plain,text/markdown,application/pdf,image/*"
+					file={pickedFile}
 					onFiles={(files) => setPickedFile(files[0] ?? null)}
 					label="Drop a file or tap to browse"
 				/>
@@ -299,16 +286,6 @@ export function NotesView() {
 					</YellowButton>
 				</InputGroup>
 			</Card>
-
-			{/* Reserved status slot — fixed footprint, content swaps between
-			    idle / loading hero / success / dismissable error. Sits between
-			    the input cards and the notes feed so the page doesn't shift
-			    when ingest state changes. */}
-			<IngestStatusView
-				status={status}
-				onDismissError={() => setStatus({ kind: 'idle' })}
-				onSuccessFaded={() => setStatus({ kind: 'idle' })}
-			/>
 
 			{/* Projects feed — read-only mirror of the connected server's project
 			    list. Hidden when there is no connected server or no projects.

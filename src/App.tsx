@@ -13,6 +13,8 @@ import {
 import { ThemeToggle } from './components/ThemeToggle'
 import { ServerUpdatingBanner } from './components/ServerUpdatingBanner'
 import { ServerUpdatingOverlay } from './components/ServerUpdatingOverlay'
+import { LoadingPopup } from './components/LoadingPopup'
+import { useNavigationRequest } from './state/error-navigation'
 import { useAppCtx } from './state/AppContext'
 import { useAppBump } from './state/store'
 import { addItem, loadItems } from './store'
@@ -40,6 +42,15 @@ export function App({ bridgeReady }: AppProps) {
 	useAppBump(store)
 	const [view, setView] = useState<ViewKey>('notes')
 	const [syncPrompt, setSyncPrompt] = useState<ServerOnlyItem[] | null>(null)
+
+	// LoadingPopup error state's "see settings for more detail" link
+	// writes a navigation request — consume it here to flip to Settings.
+	// The relevant Recent-errors card consumes the same request to
+	// expand + pulse the most recent row.
+	const navRequest = useNavigationRequest()
+	useEffect(() => {
+		if (navRequest && view !== 'settings') setView('settings')
+	}, [navRequest, view])
 
 	useEffect(() => {
 		;(window as Window & { __nutshellShowSync?: (items: ServerOnlyItem[]) => void }).__nutshellShowSync =
@@ -112,6 +123,7 @@ export function App({ bridgeReady }: AppProps) {
 				onDiscard={onDiscard}
 			/>
 			<ServerUpdatingOverlay />
+			<LoadingPopup />
 		</>
 	)
 }

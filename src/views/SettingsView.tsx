@@ -49,6 +49,14 @@ import {
 	dismissOpenRouterError,
 	useOpenRouterErrors,
 } from '../state/openrouter-errors'
+import {
+	dismissServerError,
+	useServerErrors,
+} from '../state/server-errors'
+import {
+	consumeNavigationRequest,
+	useNavigationRequest,
+} from '../state/error-navigation'
 import { ModelPickerDialog } from '../components/ModelPickerDialog'
 import {
 	addDocServer,
@@ -185,6 +193,20 @@ function OpenRouterCard() {
 	const [pickerOpen, setPickerOpen] = useState(false)
 	const [copied, setCopied] = useState(false)
 	const errors = useOpenRouterErrors()
+
+	// Auto-expand + pulse the most-recent error when the LoadingPopup's
+	// "see settings for more detail" link sent the user here. The
+	// pulse class is removed after the animation so it doesn't re-fire
+	// on subsequent renders (state changes elsewhere on the card).
+	const navRequest = useNavigationRequest()
+	const [navTargetForOR, setNavTargetForOR] = useState(false)
+	useEffect(() => {
+		if (navRequest?.target !== 'openrouter') return
+		setNavTargetForOR(true)
+		consumeNavigationRequest()
+		const t = window.setTimeout(() => setNavTargetForOR(false), 1500)
+		return () => window.clearTimeout(t)
+	}, [navRequest])
 
 	const refreshUsage = useCallback(async (key: string | null) => {
 		if (!key) {
@@ -399,7 +421,10 @@ function OpenRouterCard() {
 					    Same inline-chevron pattern as the server card's
 					    expanded section: tap the V to reveal full HTTP detail
 					    below the row, X dismisses that entry. Capped at 5 in
-					    the singleton; oldest drops first. */}
+					    the singleton; oldest drops first.
+					    Most-recent row auto-expands + pulses red once when
+					    the user arrived here via the LoadingPopup's "see
+					    settings for more detail" link with target=openrouter. */}
 					{errors.length > 0 && (
 						<>
 							<Divider className="my-3" />
@@ -407,8 +432,14 @@ function OpenRouterCard() {
 								<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-1">
 									Recent errors
 								</div>
-								{errors.map((e) => (
-									<ErrorLogRow key={e.id} entry={e} />
+								{errors.map((e, i) => (
+									<ErrorLogRow
+										key={e.id}
+										entry={e}
+										onDismiss={dismissOpenRouterError}
+										autoExpand={i === 0 && navTargetForOR}
+										pulse={i === 0 && navTargetForOR}
+									/>
 								))}
 							</div>
 						</>
@@ -445,10 +476,25 @@ function OpenRouterCard() {
 	)
 }
 
-function ErrorLogRow({ entry }: { entry: { id: string; short: string; detail?: string } }) {
-	const [open, setOpen] = useState(false)
+function ErrorLogRow({
+	entry,
+	onDismiss,
+	autoExpand = false,
+	pulse = false,
+}: {
+	entry: { id: string; short: string; detail?: string }
+	onDismiss: (id: string) => void
+	autoExpand?: boolean
+	pulse?: boolean
+}) {
+	const [open, setOpen] = useState(autoExpand)
+	useEffect(() => {
+		if (autoExpand) setOpen(true)
+	}, [autoExpand])
 	return (
-		<div className="flex flex-col">
+		<div
+			className={`flex flex-col rounded-[6px] px-1 py-0.5 ${pulse ? 'animate-pulse-once-negative' : ''}`}
+		>
 			<div className="flex items-center gap-2">
 				<span className="text-[13px] text-negative tracking-[-0.13px] truncate flex-1">
 					Error: {entry.short}
@@ -470,7 +516,7 @@ function ErrorLogRow({ entry }: { entry: { id: string; short: string; detail?: s
 				)}
 				<button
 					type="button"
-					onClick={() => dismissOpenRouterError(entry.id)}
+					onClick={() => onDismiss(entry.id)}
 					aria-label="Dismiss"
 					title="Dismiss"
 					className="size-7 inline-flex shrink-0 items-center justify-center rounded-[6px] text-text-dim hover:text-negative hover:bg-negative-alpha transition-colors"
@@ -526,6 +572,22 @@ function NutshellServerCard() {
 	const [showSetupHint, setShowSetupHint] = useState(
 		() => !localStorage.getItem(SETUP_HINT_DISMISSED) && !getDocServer(),
 	)
+	const serverErrors = useServerErrors()
+
+	// Auto-expand + pulse the most-recent server error when the
+	// LoadingPopup's "see settings for more detail" link routed here.
+	// Also force the card to expand if it was collapsed so the user can
+	// actually see what they navigated for.
+	const navRequest = useNavigationRequest()
+	const [navTargetForServer, setNavTargetForServer] = useState(false)
+	useEffect(() => {
+		if (navRequest?.target !== 'server') return
+		setExpanded(true)
+		setNavTargetForServer(true)
+		consumeNavigationRequest()
+		const t = window.setTimeout(() => setNavTargetForServer(false), 1500)
+		return () => window.clearTimeout(t)
+	}, [navRequest])
 
 	const server = getDocServer()
 	const session = server ? getSessionState(server.id) : null
@@ -821,6 +883,31 @@ function NutshellServerCard() {
 				<Divider className="my-3" />
 
 				<LlmRoutingControls />
+
+				{/* Server-side error log. Mirrors the OpenRouter card's
+				    Recent errors block. Most-recent row auto-expands +
+				    pulses red once when the LoadingPopup's "see settings
+				    for more detail" link sent the user here with
+				    target=server. */}
+				{serverErrors.length > 0 && (
+					<>
+						<Divider className="my-3" />
+						<div className="flex flex-col gap-1">
+							<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-1">
+								Recent errors
+							</div>
+							{serverErrors.map((e, i) => (
+								<ErrorLogRow
+									key={e.id}
+									entry={e}
+									onDismiss={dismissServerError}
+									autoExpand={i === 0 && navTargetForServer}
+									pulse={i === 0 && navTargetForServer}
+								/>
+							))}
+						</div>
+					</>
+				)}
 			</Card>
 
 			{showSetupHint && !server && (

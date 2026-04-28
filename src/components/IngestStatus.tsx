@@ -26,6 +26,8 @@ import { MalformedOutputDialog } from './MalformedOutputDialog'
 // tell which client is rummaging without notes magically appearing.
 export type IngestSource = 'phone' | 'extension'
 
+export type IngestErrorTarget = 'openrouter' | 'server'
+
 export type IngestStatus =
 	| { kind: 'idle' }
 	| { kind: 'loading'; source?: IngestSource; label?: string }
@@ -49,6 +51,11 @@ export type IngestStatus =
 		// malformed-LLM-output debugging.
 		detail?: { message: string; output?: string }
 		source?: IngestSource
+		// Which Settings error log this error was pushed to. Drives the
+		// "see settings for more detail" link's navigation target.
+		// Defaults to 'openrouter' when not provided so legacy call sites
+		// stay correct.
+		target?: IngestErrorTarget
 	}
 
 // Mix of straightforward and intentionally goofy hero verbs that cycle

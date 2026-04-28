@@ -9,6 +9,7 @@ import { createAppStore } from './state/store'
 import { GlassesApp, type AppState } from './UI/controller'
 import { HeadGesturesController } from './UI/head-gestures'
 import { errorDetail, friendlyMessage } from './client/errors'
+import { classifyIngestError } from './state/error-routing'
 import {
 	consumeRecent,
 	loadItems,
@@ -129,11 +130,7 @@ async function main() {
 			console.error(
 				`[url-event] ingestLink failed: ${err instanceof Error ? err.message : String(err)} (${friendlyMessage(err)})`,
 			)
-			setIngestStatus({
-				kind: 'error',
-				message: friendlyMessage(err),
-				detail: errorDetail(err) ?? undefined,
-			})
+			setIngestStatus({ kind: 'error', ...classifyIngestError(err) })
 		} finally {
 			await glassesApp.clearBusy()
 		}
