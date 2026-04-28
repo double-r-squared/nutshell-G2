@@ -1,9 +1,9 @@
 import { TextContainerProperty } from '@evenrealities/even_hub_sdk'
 import type { Item } from '../types'
-import { sanitize, trunc, truncBytes, truncLines } from './text-utils'
+import { sanitize, trunc, truncBytes } from './text-utils'
 import {
 	getPreviewChars,
-	getPreviewLines,
+	getTopicChars,
 	getTopicSplit,
 } from '../client/glasses-layout'
 import {
@@ -11,17 +11,16 @@ import {
 	W,
 	OVW_NAV_ID,
 	OVW_PREVIEW_ID,
-	OVW_NAV_HEADING_MAX,
-	OVW_NAV_ACTIVE_HEADING_MAX,
 	OVW_GAP,
 	OVERVIEW_WINDOW_SIZE,
 	STARTUP_TEXT_BYTES,
 } from './constants'
 
 export function overviewSectionLabels(item: Item) {
+	const cap = getTopicChars()
 	return item.sections
 		.slice(0, 20)
-		.map((s) => trunc(sanitize(s.heading), OVW_NAV_HEADING_MAX))
+		.map((s) => trunc(sanitize(s.heading), cap))
 }
 
 export function overviewNavText(item: Item, activeSection: number): string {
@@ -29,6 +28,7 @@ export function overviewNavText(item: Item, activeSection: number): string {
 		.slice(0, 20)
 		.map((s) => sanitize(s.heading))
 	if (!sanitizedHeadings.length) return '(no sections)'
+	const headingMax = getTopicChars()
 	const halfWindow = Math.floor(OVERVIEW_WINDOW_SIZE / 2)
 	let start = Math.max(
 		0,
@@ -46,22 +46,21 @@ export function overviewNavText(item: Item, activeSection: number): string {
 		start = Math.max(0, start - 1)
 	}
 	const lines: string[] = []
-	if (start > 0) lines.push(centeredGlyph('↑'))
+	if (start > 0) lines.push(centeredGlyph('↑', headingMax))
 	for (let i = start; i < end; i += 1) {
 		const active = i === activeSection
-		const budget = active ? OVW_NAV_ACTIVE_HEADING_MAX : OVW_NAV_HEADING_MAX
-		const name = trunc(sanitizedHeadings[i], budget)
+		const name = trunc(sanitizedHeadings[i], headingMax)
 		lines.push(`${active ? '> ' : '  '}${name}`)
 	}
-	if (end < sanitizedHeadings.length) lines.push(centeredGlyph('↓'))
+	if (end < sanitizedHeadings.length) lines.push(centeredGlyph('↓', headingMax))
 	return lines.join('\n')
 }
 
-function centeredGlyph(glyph: string): string {
+function centeredGlyph(glyph: string, headingMax: number): string {
 	// The nav column's proportional font renders spaces much narrower than
 	// heading chars, so naive half-column padding lands near the quarter mark.
 	// Doubling the pad gets the glyph visually centered.
-	const columnChars = 2 + OVW_NAV_HEADING_MAX
+	const columnChars = 2 + headingMax
 	const pad = Math.max(0, Math.floor((columnChars - glyph.length) / 2)) * 2
 	return `${' '.repeat(pad)}${glyph}`
 }
@@ -101,15 +100,12 @@ export function previewText(
 	item: Item,
 	idx: number,
 	maxChars = getPreviewChars(),
-	maxLines = getPreviewLines(),
 ): string {
 	const section = item.sections[idx]
 	if (!section) return ''
 	const header = `${sectionHeader(item, idx)}\n\n`
-	const headerLines = header.split('\n').length - 1
 	const bodyChars = Math.max(40, maxChars - header.length)
-	const bodyLines = Math.max(1, maxLines - headerLines)
-	return header + truncLines(sanitize(section.content), bodyLines, bodyChars)
+	return header + trunc(sanitize(section.content), bodyChars)
 }
 
 export function overviewPreview(item: Item, idx: number): TextContainerProperty {
@@ -127,7 +123,7 @@ export function overviewPreview(item: Item, idx: number): TextContainerProperty 
 		containerName: 'preview',
 		isEventCapture: 1,
 		content: truncBytes(
-			previewText(item, idx, getPreviewChars(), getPreviewLines()),
+			previewText(item, idx, getPreviewChars()),
 			STARTUP_TEXT_BYTES,
 		),
 	})

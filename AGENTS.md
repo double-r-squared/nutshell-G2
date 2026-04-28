@@ -82,11 +82,12 @@ Conventions below).
 │   │   └── SettingsView.tsx        # OpenRouter, Server (collapsible w/ IP+key+
 │   │                               #   LLM rows, info popover, eye+copy), LLM
 │   │                               #   routing SegmentedControl (Off/Prefer/
-│   │                               #   Strict), Glasses layout (indent toggle,
-│   │                               #   topic-width slider, preview chars/lines,
-│   │                               #   Refresh + Reset), Head gestures (info
-│   │                               #   popover), Developer (default-collapsed,
-│   │                               #   Glasses status row + sync + scrollable log)
+│   │                               #   Strict), Glasses layout (collapsible:
+│   │                               #   topic-width / topic-chars / preview-chars
+│   │                               #   sliders + indent toggle, debounced auto-
+│   │                               #   repush), Head gestures (info popover),
+│   │                               #   Developer (default-collapsed, Glasses
+│   │                               #   status row + sync + scrollable log)
 │   │
 │   ├── modals/
 │   │   └── SyncDiscardFlow.tsx     # Two-step Dialog: Sync/Discard + type-to-confirm

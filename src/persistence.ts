@@ -35,7 +35,7 @@ const PERSISTED_KEYS = [
 	'nutshell:layout:indent-mode',
 	'nutshell:layout:topic-split',
 	'nutshell:layout:preview-chars',
-	'nutshell:layout:preview-lines',
+	'nutshell:layout:topic-chars',
 ] as const
 
 function fmtBytes(n: number): string {

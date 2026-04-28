@@ -68,24 +68,21 @@ import {
 	setUseServerLlm,
 } from '../client/server-llm'
 import {
-	CHARS_DEFAULT,
 	CHARS_MAX,
 	CHARS_MIN,
 	getIndentMode,
 	getPreviewChars,
-	getPreviewLines,
+	getTopicChars,
 	getTopicSplit,
 	type IndentMode,
-	LINES_DEFAULT,
-	LINES_MAX,
-	LINES_MIN,
 	setIndentMode,
 	setPreviewChars,
-	setPreviewLines,
+	setTopicChars,
 	setTopicSplit,
-	SPLIT_DEFAULT,
 	SPLIT_MAX,
 	SPLIT_MIN,
+	TOPIC_CHARS_MAX,
+	TOPIC_CHARS_MIN,
 } from '../client/glasses-layout'
 import { parseConnectPayload, scanQrFromCamera } from '../qr-scanner'
 import { installDebugConsole } from '../debug-console'
@@ -119,11 +116,15 @@ function CardTitle({
 }
 
 // Chevron used by the collapsible cards. Rotates 180° based on `open`.
+// `text-text` (full foreground contrast) rather than `text-text-dim` so
+// the icon stays clearly visible against `--color-surface` in both light
+// and dark themes — text-dim's #8a7f72 sat just below comfortable
+// readability on the dark surface.
 function CollapseChevron({ open }: { open: boolean }) {
 	return open ? (
-		<IcGuideChevronDrillUp width={18} height={18} className="text-text-dim" />
+		<IcGuideChevronDrillUp width={18} height={18} className="text-text" />
 	) : (
-		<IcGuideChevronDrillDown width={18} height={18} className="text-text-dim" />
+		<IcGuideChevronDrillDown width={18} height={18} className="text-text" />
 	)
 }
 
@@ -149,9 +150,17 @@ function ServerStateDot({ kind }: { kind: ServerStateKind }) {
 				return 'var(--color-text-muted)'
 		}
 	})()
+	// Connected → toolkit's slow pulse-dot (matches OpenRouter's StatusDot
+	// pulse so all "live" indicators read the same way). Updating →
+	// faster pulse. Error / idle → steady so the eye isn't drawn there.
+	const animation = (() => {
+		if (kind === 'connected') return 'animate-pulse-dot'
+		if (kind === 'updating') return 'animate-pulse'
+		return ''
+	})()
 	return (
 		<span
-			className="size-2.5 rounded-full shrink-0"
+			className={`size-2.5 rounded-full shrink-0 ${animation}`}
 			style={{ background: color }}
 			aria-hidden
 		/>
@@ -1064,196 +1073,178 @@ function LlmRoutingControls() {
 
 // ── Glasses layout ────────────────────────────────────────────────────────────
 
+const LAYOUT_REPUSH_DELAY_MS = 300
+
 function LayoutCard() {
 	const { glassesApp } = useAppCtx()
+	const [expanded, setExpanded] = useState(true)
 	const [indent, setIndent] = useState<IndentMode>(() => getIndentMode())
 	const [split, setSplit] = useState<number>(() => getTopicSplit())
+	const [topicChars, setTopicCharsLocal] = useState<number>(() => getTopicChars())
+	const [chars, setChars] = useState<number>(() => getPreviewChars())
 
-	// Same edit-without-rejecting-empty pattern as the LLM retry input —
-	// the controlled-by-number form rejects mid-edit invalid states like
-	// "" or "1" (during typing "12"), so we keep a raw string mirror and
-	// only persist when it parses to a valid in-range number.
-	const [charsRaw, setCharsRaw] = useState(() => String(getPreviewChars()))
-	const [linesRaw, setLinesRaw] = useState(() => String(getPreviewLines()))
-
-	const onIndentChange = useCallback((next: IndentMode) => {
-		setIndent(next)
-		setIndentMode(next)
-	}, [])
-
-	const onSplitChange = useCallback((next: number) => {
-		setSplit(next)
-		setTopicSplit(next)
-	}, [])
-
-	const onCharsChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-		const raw = e.target.value
-		setCharsRaw(raw)
-		const n = Number.parseInt(raw, 10)
-		if (Number.isFinite(n) && n >= CHARS_MIN && n <= CHARS_MAX) {
-			setPreviewChars(n)
-		}
-	}, [])
-
-	const onCharsBlur = useCallback(() => {
-		const n = Number.parseInt(charsRaw, 10)
-		if (!Number.isFinite(n) || n < CHARS_MIN || n > CHARS_MAX) {
-			setCharsRaw(String(getPreviewChars()))
-		} else {
-			setCharsRaw(String(n))
-		}
-	}, [charsRaw])
-
-	const onLinesChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-		const raw = e.target.value
-		setLinesRaw(raw)
-		const n = Number.parseInt(raw, 10)
-		if (Number.isFinite(n) && n >= LINES_MIN && n <= LINES_MAX) {
-			setPreviewLines(n)
-		}
-	}, [])
-
-	const onLinesBlur = useCallback(() => {
-		const n = Number.parseInt(linesRaw, 10)
-		if (!Number.isFinite(n) || n < LINES_MIN || n > LINES_MAX) {
-			setLinesRaw(String(getPreviewLines()))
-		} else {
-			setLinesRaw(String(n))
-		}
-	}, [linesRaw])
-
-	const onResetDefaults = useCallback(() => {
-		setIndent('auto')
-		setIndentMode('auto')
-		setSplit(SPLIT_DEFAULT)
-		setTopicSplit(SPLIT_DEFAULT)
-		setPreviewChars(CHARS_DEFAULT)
-		setCharsRaw(String(CHARS_DEFAULT))
-		setPreviewLines(LINES_DEFAULT)
-		setLinesRaw(String(LINES_DEFAULT))
-	}, [])
-
-	const onRefresh = useCallback(() => {
-		void glassesApp.repush()
+	// Trailing-edge debounce: every control change reschedules a single
+	// pending repush. Avoids flooding the bridge with mid-drag pushes
+	// while still feeling responsive once the user releases. 300 ms is
+	// short enough that a single tap-and-release feels immediate but
+	// long enough to coalesce a continuous slider drag.
+	const pushTimer = useRef<number | null>(null)
+	const schedulePush = useCallback(() => {
+		if (pushTimer.current != null) clearTimeout(pushTimer.current)
+		pushTimer.current = window.setTimeout(() => {
+			void glassesApp.repush()
+			pushTimer.current = null
+		}, LAYOUT_REPUSH_DELAY_MS)
 	}, [glassesApp])
+	useEffect(() => {
+		return () => {
+			if (pushTimer.current != null) clearTimeout(pushTimer.current)
+		}
+	}, [])
+
+	const onIndentChange = useCallback(
+		(next: IndentMode) => {
+			setIndent(next)
+			setIndentMode(next)
+			schedulePush()
+		},
+		[schedulePush],
+	)
+
+	const onSplitChange = useCallback(
+		(next: number) => {
+			setSplit(next)
+			setTopicSplit(next)
+			schedulePush()
+		},
+		[schedulePush],
+	)
+
+	const onTopicCharsChange = useCallback(
+		(next: number) => {
+			setTopicCharsLocal(next)
+			setTopicChars(next)
+			schedulePush()
+		},
+		[schedulePush],
+	)
+
+	const onCharsChange = useCallback(
+		(next: number) => {
+			setChars(next)
+			setPreviewChars(next)
+			schedulePush()
+		},
+		[schedulePush],
+	)
 
 	return (
 		<Card>
-			<CardTitle
-				title="Glasses layout"
-				action={
+			<div className="flex items-center justify-between mb-2">
+				<div className="flex items-center gap-1.5">
+					<span className="text-default-title text-text">Glasses layout</span>
 					<InfoPopover title="Glasses layout">
 						<p>
-							Controls how long-form content renders on the glasses. Settings
-							apply to the doc-home file list and the overview screen (chapter
-							list + preview).
+							Tunes how long-form content renders on the glasses. Changes push
+							to the glasses automatically with a short debounce.
 						</p>
 						<p>
-							<strong>Indent</strong>
+							<strong>Topic column width</strong> — chapter list width on the
+							overview screen. Wider fits more of each heading; preview shrinks
+							by the same amount.
 						</p>
 						<p>
-							<em>Auto</em> — when a project mixes folders and root files, files
-							inside folders are shown indented under their folder row.
+							<strong>Preview chars</strong> — character cap on the overview
+							preview pane before truncation. If the preview overflows its
+							container the SDK makes it scrollable, so dial this down when
+							you narrow the column.
 						</p>
 						<p>
-							<em>Flat</em> — never indent. Files-in-folders display flush with
-							root files, freeing two characters of horizontal space per row.
-						</p>
-						<p>
-							<strong>Topic column width</strong>
-						</p>
-						<p>
-							Width of the chapter list on the overview screen. Wider lets more
-							of each heading show before truncation; the preview shrinks and
-							shifts right by the same amount.
-						</p>
-						<p>
-							<strong>Preview characters / lines</strong>
-						</p>
-						<p>
-							Maximum text shown in the preview pane before it&apos;s
-							truncated. Both caps must keep the preview content inside its
-							fixed-height container — if it overflows, the preview becomes
-							internally scrollable and the bottom-trigger gesture for advancing
-							into reading view is consumed by scroll-to-end instead. If you
-							narrow the column, dial these down until the preview no longer
-							overflows.
+							<strong>Indent</strong> — controls the doc-home file list. Auto
+							indents files under their folder row in mixed projects. Flat
+							always renders flush.
 						</p>
 					</InfoPopover>
-				}
-			/>
-			<div className="flex flex-col gap-3">
-				<div>
-					<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-2">
-						Indent
-					</div>
-					<SegmentedControl
-						className="flex w-full"
-						size="small"
-						options={[
-							{ value: 'auto', label: 'Auto' },
-							{ value: 'flat', label: 'Flat' },
-						]}
-						value={indent}
-						onValueChange={(v) => onIndentChange(v as IndentMode)}
-					/>
 				</div>
-				<div>
-					<div className="flex items-center justify-between mb-2">
-						<span className="text-[13px] text-text-dim tracking-[-0.13px]">
-							Topic column width
-						</span>
-						<span className="text-[13px] text-text-dim font-mono">
-							{split} px
-						</span>
-					</div>
-					<Slider
-						min={SPLIT_MIN}
-						max={SPLIT_MAX}
-						step={4}
-						value={split}
-						onChange={onSplitChange}
-					/>
-				</div>
-				<div className="flex items-center justify-between gap-3">
-					<span className="text-default-title text-text">Preview chars</span>
-					<Input
-						type="number"
-						min={CHARS_MIN}
-						max={CHARS_MAX}
-						step={10}
-						value={charsRaw}
-						onChange={onCharsChange}
-						onBlur={onCharsBlur}
-						className="w-20 text-center"
-					/>
-				</div>
-				<div className="flex items-center justify-between gap-3">
-					<span className="text-default-title text-text">Preview lines</span>
-					<Input
-						type="number"
-						min={LINES_MIN}
-						max={LINES_MAX}
-						step={1}
-						value={linesRaw}
-						onChange={onLinesChange}
-						onBlur={onLinesBlur}
-						className="w-20 text-center"
-					/>
-				</div>
-				<div className="flex gap-2">
-					<YellowButton onClick={onRefresh} className="flex-1">
-						Refresh glasses
-					</YellowButton>
-					<button
-						type="button"
-						onClick={onResetDefaults}
-						className="flex-1 px-3 py-2 rounded-lg border border-border text-[13px] text-text-dim hover:text-text"
-					>
-						Reset to defaults
-					</button>
-				</div>
+				<button
+					type="button"
+					onClick={() => setExpanded((v) => !v)}
+					aria-label={expanded ? 'Collapse' : 'Expand'}
+					className="size-7 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors"
+				>
+					<CollapseChevron open={expanded} />
+				</button>
 			</div>
+			{expanded && (
+				<div className="flex flex-col gap-3">
+					<div>
+						<div className="flex items-center justify-between mb-2">
+							<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+								Topic column width
+							</span>
+							<span className="text-[13px] text-text-dim font-mono">
+								{split} px
+							</span>
+						</div>
+						<Slider
+							min={SPLIT_MIN}
+							max={SPLIT_MAX}
+							step={4}
+							value={split}
+							onChange={onSplitChange}
+						/>
+					</div>
+					<div>
+						<div className="flex items-center justify-between mb-2">
+							<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+								Topic chars
+							</span>
+							<span className="text-[13px] text-text-dim font-mono">
+								{topicChars}
+							</span>
+						</div>
+						<Slider
+							min={TOPIC_CHARS_MIN}
+							max={TOPIC_CHARS_MAX}
+							step={1}
+							value={topicChars}
+							onChange={onTopicCharsChange}
+						/>
+					</div>
+					<div>
+						<div className="flex items-center justify-between mb-2">
+							<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+								Preview chars
+							</span>
+							<span className="text-[13px] text-text-dim font-mono">
+								{chars}
+							</span>
+						</div>
+						<Slider
+							min={CHARS_MIN}
+							max={CHARS_MAX}
+							step={10}
+							value={chars}
+							onChange={onCharsChange}
+						/>
+					</div>
+					<div>
+						<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-2">
+							Indent
+						</div>
+						<SegmentedControl
+							className="flex w-full"
+							size="small"
+							options={[
+								{ value: 'auto', label: 'Auto' },
+								{ value: 'flat', label: 'Flat' },
+							]}
+							value={indent}
+							onValueChange={(v) => onIndentChange(v as IndentMode)}
+						/>
+					</div>
+				</div>
+			)}
 		</Card>
 	)
 }

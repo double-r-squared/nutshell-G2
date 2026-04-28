@@ -14,16 +14,11 @@ export const QA_LIST_LABEL_MAX = 32
 export const QA_DETAIL_BYTES = 999
 
 export const ITEM_NAME_MAX = 62
-// Topic-list heading limits — tightened from 12/11 because the proportional
-// font let wide-character titles (W/M/K/B) overflow the column and wrap
-// on inactive rows. 10 keeps both active ("> ") and inactive ("  ") rows
-// reliably truncated with the trailing "..." trunc() appends.
-export const OVW_NAV_HEADING_MAX = 10
-export const OVW_NAV_ACTIVE_HEADING_MAX = 10
 // Defaults for the user-tunable layout values now live in
 // `src/client/glasses-layout.ts`: topic split (was OVW_SPLIT = 144),
-// preview chars (260), preview lines (10). The Layout settings card
-// reads/writes those via the persisted getters.
+// preview chars (260), preview lines (10), and the per-row heading
+// truncation cap is derived from the split via `navHeadingMaxFor()`
+// (was OVW_NAV_HEADING_MAX = 10 at the historical default split).
 export const OVW_GAP = 4
 export const OVERVIEW_WINDOW_SIZE = 8
 export const READING_CHARS = 2000

@@ -14,22 +14,6 @@ export function trunc(s: string, n: number): string {
 	return s.length <= n ? s : s.slice(0, Math.max(0, n - 3)) + '...'
 }
 
-// Hard line cap on top of a char cap. Keeps at most `maxLines` newline-
-// separated lines and at most `maxChars` characters total. Used on the
-// long-view preview pane where paragraph-break-heavy content otherwise
-// overflows the fixed-height container and forces a scroll. Trailing
-// ellipsis when either cap actually trims content.
-export function truncLines(s: string, maxLines: number, maxChars: number): string {
-	if (!s) return ''
-	const charBound = s.length <= maxChars ? s : s.slice(0, Math.max(0, maxChars))
-	const lines = charBound.split('\n')
-	const trimmedByChars = charBound.length < s.length
-	const trimmedByLines = lines.length > maxLines
-	if (!trimmedByChars && !trimmedByLines) return s
-	const kept = lines.slice(0, maxLines).join('\n')
-	return kept.replace(/[.\s]+$/, '') + '...'
-}
-
 export function truncBytes(s: string, maxBytes: number): string {
 	if (!s) return ''
 	const enc = new TextEncoder()

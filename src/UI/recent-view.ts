@@ -24,7 +24,10 @@ export function homeListLabels(items: Item[], serverLabels: string[] = []) {
 		const title = trunc(sanitize(it.title), budget)
 		return `${stamp.padEnd(STAMP_COL)} · ${title}`
 	})
-	return [...noteLabels, ...serverLabels]
+	// Projects come first so a small project list sits above the rolling
+	// notes feed and is always at-hand. Indexing in `handleHomeList`
+	// mirrors this: idx < projects.length → project, else → note.
+	return [...serverLabels, ...noteLabels]
 }
 
 export function homeTitle(): TextContainerProperty {

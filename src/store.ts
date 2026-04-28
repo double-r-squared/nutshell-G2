@@ -226,6 +226,14 @@ export function removeItem(id: string): Item[] {
 // sync to the server (see stretch-goals.md if multi-phone ever
 // matters). Both indices are bounded to the items length; out-of-range
 // args return the unchanged list.
+//
+// `loadItems()` re-sorts by `lastActiveAt` via `sortByActive` on every
+// read, so a manual reorder must encode itself into those values or it
+// gets clobbered the next time anything calls loadItems (ingest,
+// markActive, server reconcile, …). Stamping a strictly-decreasing
+// `lastActiveAt` onto the new array order makes the manual reorder
+// durable while still letting subsequent markActive() per-item bubble
+// individual notes to the top.
 export function reorderItems(fromIdx: number, toIdx: number): Item[] {
   const items = loadItems()
   if (
@@ -237,11 +245,13 @@ export function reorderItems(fromIdx: number, toIdx: number): Item[] {
   ) {
     return items
   }
-  const next = [...items]
-  const [moved] = next.splice(fromIdx, 1)
-  next.splice(toIdx, 0, moved)
-  saveItems(next)
-  return next
+  const reordered = [...items]
+  const [moved] = reordered.splice(fromIdx, 1)
+  reordered.splice(toIdx, 0, moved)
+  const now = Date.now()
+  const stamped = reordered.map((it, idx) => ({ ...it, lastActiveAt: now - idx }))
+  saveItems(stamped)
+  return stamped
 }
 
 export function markActive(id: string): Item[] {

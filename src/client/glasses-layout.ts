@@ -11,20 +11,17 @@
 //   topicSplit    px (60..240)      — overview screen's nav/preview
 //                                     split. Wider = more chars per
 //                                     chapter heading, narrower preview.
+//                                     Drives `navHeadingMaxFor()` so the
+//                                     per-row truncation cap scales with
+//                                     the column.
 //
 //   previewChars  count (60..400)   — overview preview character budget
 //                                     before truncation.
 //
-//   previewLines  count (3..14)     — overview preview line budget. The
-//                                     preview container has fixed
-//                                     height; both caps must keep
-//                                     content from overflowing or the
-//                                     SDK turns it scrollable, which
-//                                     eats the bottom-trigger gesture.
-//
-// See stretch-goals.md → "Unified preview-length knob" for the
-// follow-up plan that collapses the two preview caps into one
-// width-aware knob.
+// `previewLines` (a logical-newline cap) was removed: it only fired on
+// bullet/step/code content and was a no-op on typical paragraph text.
+// See stretch-goals.md → "Unified preview-length knob" for a width-
+// aware replacement.
 
 import { getItem, setItem } from '../persistence'
 
@@ -33,19 +30,19 @@ export type IndentMode = 'auto' | 'flat'
 const INDENT_KEY = 'nutshell:layout:indent-mode'
 const SPLIT_KEY = 'nutshell:layout:topic-split'
 const CHARS_KEY = 'nutshell:layout:preview-chars'
-const LINES_KEY = 'nutshell:layout:preview-lines'
+const TOPIC_CHARS_KEY = 'nutshell:layout:topic-chars'
 
 export const INDENT_DEFAULT: IndentMode = 'auto'
 export const SPLIT_DEFAULT = 144
 export const CHARS_DEFAULT = 260
-export const LINES_DEFAULT = 10
+export const TOPIC_CHARS_DEFAULT = 10
 
 export const SPLIT_MIN = 60
 export const SPLIT_MAX = 240
 export const CHARS_MIN = 60
 export const CHARS_MAX = 400
-export const LINES_MIN = 3
-export const LINES_MAX = 14
+export const TOPIC_CHARS_MIN = 4
+export const TOPIC_CHARS_MAX = 24
 
 function clamp(n: number, min: number, max: number): number {
 	return Math.min(Math.max(n, min), max)
@@ -83,10 +80,20 @@ export function setPreviewChars(value: number): void {
 	setItem(CHARS_KEY, String(clamp(Math.floor(value), CHARS_MIN, CHARS_MAX)))
 }
 
-export function getPreviewLines(): number {
-	return readInt(LINES_KEY, LINES_DEFAULT, LINES_MIN, LINES_MAX)
+// Per-row character cap for the overview chapter nav. User-tunable via
+// the Layout settings card so the truncation point can be dialed in
+// independently of the column-width slider — the proportional font
+// makes any auto-derivation off in practice for at least some
+// projects, and the user has a tighter feedback loop with a direct
+// knob than they would with a calibration constant. Default of 10
+// matches the historical hardcoded value at the default split width.
+export function getTopicChars(): number {
+	return readInt(TOPIC_CHARS_KEY, TOPIC_CHARS_DEFAULT, TOPIC_CHARS_MIN, TOPIC_CHARS_MAX)
 }
 
-export function setPreviewLines(value: number): void {
-	setItem(LINES_KEY, String(clamp(Math.floor(value), LINES_MIN, LINES_MAX)))
+export function setTopicChars(value: number): void {
+	setItem(
+		TOPIC_CHARS_KEY,
+		String(clamp(Math.floor(value), TOPIC_CHARS_MIN, TOPIC_CHARS_MAX)),
+	)
 }

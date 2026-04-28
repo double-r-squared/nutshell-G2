@@ -53,7 +53,7 @@ import {
 	READ_TEXT_ID,
 	STARTUP_READING_BYTES,
 } from './constants'
-import { getPreviewChars, getPreviewLines } from '../client/glasses-layout'
+import { getPreviewChars } from '../client/glasses-layout'
 import { busyIndicator, glyphFor, type BusyProvider, type BusyState } from './busy-indicator'
 import { homeList, homeListLabels, homeTitle } from './recent-view'
 import {
@@ -1135,16 +1135,21 @@ export class GlassesApp {
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			if (nextIndex < 0) return
-			const noteCount = this.state.items.length
-			if (nextIndex >= noteCount) {
-				const projects = this.homeProjects()
-				const project = projects[nextIndex - noteCount]
+			// Projects are rendered first in the home list (see
+			// recent-view.ts), so indices below project count target a
+			// project; the remainder map to notes by subtracting the
+			// project offset.
+			const projects = this.homeProjects()
+			const projectCount = projects.length
+			if (nextIndex < projectCount) {
+				const project = projects[nextIndex]
 				if (project)
 					void this.enterDocHome(project.serverId, project.projectId, undefined)
 				return
 			}
-			if (!this.state.items[nextIndex]) return
-			const targetId = this.state.items[nextIndex].id
+			const noteIdx = nextIndex - projectCount
+			if (!this.state.items[noteIdx]) return
+			const targetId = this.state.items[noteIdx].id
 			const reordered = markActive(targetId)
 			this.state.items = reordered
 			const newIdx = reordered.findIndex((it) => it.id === targetId)
@@ -1171,7 +1176,7 @@ export class GlassesApp {
 
 	private async updateOverviewSelection(item: Item, idx: number) {
 		const nav = overviewNavText(item, idx)
-		const preview = previewText(item, idx, getPreviewChars(), getPreviewLines())
+		const preview = previewText(item, idx, getPreviewChars())
 		const [navOk, previewOk] = await Promise.all([
 			this.bridge.textContainerUpgrade(
 				new TextContainerUpgrade({

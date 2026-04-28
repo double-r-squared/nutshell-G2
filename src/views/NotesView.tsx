@@ -32,6 +32,7 @@ import {
 	IcEditNew,
 	IcEditShare,
 	IcEditTrash,
+	IcSearch,
 } from 'even-toolkit/web/icons/svg-icons'
 import type { Item } from '../types'
 import { useAppCtx } from '../state/AppContext'
@@ -210,9 +211,16 @@ export function NotesView() {
 	// re-sync state.items, and push the new order to the glasses. The
 	// glasses home list is built from state.items so the new order
 	// appears on the next render. Local-only — no server sync.
+	// Hold-to-drag activation on both sensors so a quick swipe scrolls
+	// the feed normally; only a 250 ms hold (with <8 px wiggle) starts a
+	// drag. Pairs with `touchAction: 'manipulation'` on the Card so the
+	// browser's vertical pan stays available — `touchAction: 'none'`
+	// (the previous setting) was eating scroll on the entire card
+	// surface, which was the immediate UX symptom. The reorder snap-
+	// back was a separate data-layer bug; see store.ts reorderItems.
 	const sensors = useSensors(
-		useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-		useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
+		useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+		useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
 	)
 	const onDragEnd = useCallback(
 		async (event: DragEndEvent) => {
@@ -285,8 +293,9 @@ export function NotesView() {
 						onClick={onSendUrl}
 						disabled={busy || !urlInput.trim()}
 						tone={urlInput.trim() ? 'yellow' : 'auto'}
+						aria-label="Fetch URL"
 					>
-						Go
+						<IcSearch width={18} height={18} />
 					</YellowButton>
 				</InputGroup>
 			</Card>
@@ -403,7 +412,7 @@ function SortableNoteCard({
 				transform: CSS.Transform.toString(transform),
 				transition,
 				opacity: isDragging ? 0.6 : 1,
-				touchAction: 'none',
+				touchAction: 'manipulation',
 			}}
 		>
 			<div className="flex items-start justify-between gap-3">
