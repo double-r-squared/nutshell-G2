@@ -1,6 +1,6 @@
 import type { Item } from '../types'
 
-export function itemToMarkdown(item: Item): string {
+function itemToMarkdown(item: Item): string {
   const iso = new Date(item.createdAt).toISOString()
   const lines: string[] = [`# ${item.title}`, '', `> Captured ${iso} · type: ${item.type}`, '']
   for (const section of item.sections) {
@@ -32,7 +32,7 @@ export function downloadAll(items: Item[]): number {
   return count
 }
 
-export function sanitizeFilename(name: string): string {
+function sanitizeFilename(name: string): string {
   const cleaned = name
     .replace(/[/\\:*?"<>|]/g, '')
     .replace(/\s+/g, ' ')

@@ -17,12 +17,16 @@ export function installDebugConsole(
   if (installed) return
   installed = true
 
-  const entries: LogEntry[] = []
-  render(entries, output)
+  const detailsEl = output.closest<HTMLDetailsElement>('details')
+  const summaryText = detailsEl?.querySelector<HTMLElement>('.debug-summary-text') ?? null
 
-  clearButton?.addEventListener('click', () => {
+  const entries: LogEntry[] = []
+  renderEntries(entries, output, summaryText)
+
+  clearButton?.addEventListener('click', (e) => {
+    e.stopPropagation()
     entries.length = 0
-    render(entries, output)
+    renderEntries(entries, output, summaryText)
   })
 
   const original = {
@@ -37,24 +41,26 @@ export function installDebugConsole(
   for (const level of methods) {
     const passthrough = original[level]
     console[level] = ((...args: unknown[]) => {
-      pushEntry(entries, output, level, args)
+      pushEntry(entries, output, summaryText, detailsEl, level, args)
       passthrough(...args)
     }) as Console[typeof level]
   }
 
   window.addEventListener('error', (event) => {
     const detail = event.error ?? event.message
-    pushEntry(entries, output, 'error', ['Uncaught error', detail])
+    pushEntry(entries, output, summaryText, detailsEl, 'error', ['Uncaught error', detail])
   })
 
   window.addEventListener('unhandledrejection', (event) => {
-    pushEntry(entries, output, 'error', ['Unhandled promise rejection', event.reason])
+    pushEntry(entries, output, summaryText, detailsEl, 'error', ['Unhandled rejection', event.reason])
   })
 }
 
 function pushEntry(
   entries: LogEntry[],
   output: HTMLElement,
+  summaryText: HTMLElement | null,
+  detailsEl: HTMLDetailsElement | null,
   level: LogLevel,
   args: unknown[],
 ) {
@@ -69,16 +75,31 @@ function pushEntry(
     }),
   })
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES)
-  render(entries, output)
+  renderEntries(entries, output, summaryText)
+  if (level === 'error' && detailsEl) detailsEl.open = true
 }
 
-function render(entries: LogEntry[], output: HTMLElement) {
+function renderEntries(
+  entries: LogEntry[],
+  output: HTMLElement,
+  summaryText: HTMLElement | null,
+) {
   output.replaceChildren()
+
+  if (summaryText) {
+    if (entries.length === 0) {
+      summaryText.textContent = 'Connection log'
+    } else {
+      const errCount = entries.filter((e) => e.level === 'error').length
+      const suffix = errCount > 0 ? ` · ${errCount} error${errCount !== 1 ? 's' : ''}` : ''
+      summaryText.textContent = `Connection log · ${entries.length}${suffix}`
+    }
+  }
 
   if (!entries.length) {
     const empty = document.createElement('div')
     empty.className = 'debug-empty'
-    empty.textContent = 'No logs yet.'
+    empty.textContent = 'No events yet. Connect a Nutshell server to see logs here.'
     output.append(empty)
     return
   }
@@ -123,11 +144,7 @@ function stringify(value: object): string {
       value,
       (_key, next: unknown) => {
         if (next instanceof Error) {
-          return {
-            name: next.name,
-            message: next.message,
-            stack: next.stack,
-          }
+          return { name: next.name, message: next.message, stack: next.stack }
         }
         if (typeof next === 'bigint') return `${next}n`
         if (typeof next === 'object' && next !== null) {

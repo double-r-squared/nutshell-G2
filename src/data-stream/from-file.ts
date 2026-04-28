@@ -1,4 +1,4 @@
-import { generateItem, type ChatMessage, type Mode, type OpenRouterPlugin } from '../client/client'
+import { generateItem, type ChatMessage, type GenerateItemOptions, type Mode, type OpenRouterPlugin } from '../client/client'
 import { addItem } from '../store'
 import type { Item } from '../types'
 import { pickTextMode } from './mode'
@@ -8,7 +8,10 @@ const MAX_BINARY_BYTES = 20 * 1024 * 1024
 
 type Kind = 'text' | 'image' | 'pdf'
 
-export async function ingestFile(file: File): Promise<Item> {
+export async function ingestFile(
+  file: File,
+  options?: GenerateItemOptions,
+): Promise<Item> {
   const name = file.name || 'untitled'
   const kind = detectKind(file, name)
   if (!kind) throw new Error(`Unsupported file type: ${file.type || name}`)
@@ -55,7 +58,7 @@ export async function ingestFile(file: File): Promise<Item> {
     plugins = [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }]
   }
 
-  const item = await generateItem({ mode, messages, plugins })
+  const item = await generateItem({ mode, messages, plugins, options })
   addItem(item)
   return item
 }
@@ -63,7 +66,13 @@ export async function ingestFile(file: File): Promise<Item> {
 function detectKind(file: File, name: string): Kind | null {
   const type = file.type.toLowerCase()
   const lower = name.toLowerCase()
-  if (type === 'text/plain' || lower.endsWith('.txt')) return 'text'
+  if (
+    type === 'text/plain' ||
+    type === 'text/markdown' ||
+    type === 'text/x-markdown' ||
+    lower.endsWith('.txt') ||
+    lower.endsWith('.md')
+  ) return 'text'
   if (type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(lower)) return 'image'
   if (type === 'application/pdf' || lower.endsWith('.pdf')) return 'pdf'
   return null

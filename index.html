@@ -1,16 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 
 <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>nutshell</title>
+    <script>
+        // Apply persisted theme synchronously so first paint matches the
+        // user's choice. Default is light when no preference is stored.
+        (function () {
+            try {
+                var p = localStorage.getItem('nutshell:theme-pref');
+                if (p === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+                else if (p === 'system') document.documentElement.removeAttribute('data-theme');
+                else document.documentElement.setAttribute('data-theme', 'light');
+            } catch (e) {}
+        })();
+    </script>
 </head>
 
 <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.tsx"></script>
 </body>
 
 </html>

@@ -1,0 +1,1537 @@
+import {
+	type ChangeEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from 'react'
+import {
+	Card,
+	Divider,
+	Input,
+	InputGroup,
+	ListItem,
+	SegmentedControl,
+	Slider,
+	StatusDot,
+	Toggle,
+} from 'even-toolkit/web'
+import {
+	IcCopy,
+	IcEditCross,
+	IcEditDisplayAdj,
+	IcEditRedo,
+	IcEditTrash,
+	IcFeatHeadupAngle,
+	IcFeatScan,
+	IcGuideChevronDrillDown,
+	IcGuideChevronDrillUp,
+	IcStatusCheckmark,
+	IcStatusEyeClosed,
+	IcStatusEyeOpen,
+	IcStatusGlasses,
+} from 'even-toolkit/web/icons/svg-icons'
+import { YellowButton } from '../components/YellowButton'
+import { useAppCtx } from '../state/AppContext'
+import { useAppBump } from '../state/store'
+import {
+	fetchOpenRouterUsage,
+	getApiKey,
+	getOpenRouterModel,
+	isOpenRouterModelDefault,
+	setApiKey,
+	setOpenRouterModel,
+	type UsageSummary,
+} from '../client/client'
+import {
+	dismissOpenRouterError,
+	useOpenRouterErrors,
+} from '../state/openrouter-errors'
+import { ModelPickerDialog } from '../components/ModelPickerDialog'
+import {
+	addDocServer,
+	clearDocServer,
+	getDocServer,
+} from '../client/doc-registry'
+import {
+	connectServer,
+	disconnectServer,
+	getLlmCapableServer,
+	getSessionState,
+} from '../client/doc-session'
+import {
+	getHardPreferLocal,
+	getLocalRetryCount,
+	getUseServerLlm,
+	setHardPreferLocal,
+	setLocalRetryCount,
+	setUseServerLlm,
+} from '../client/server-llm'
+import {
+	CHARS_DEFAULT,
+	CHARS_MAX,
+	CHARS_MIN,
+	getIndentMode,
+	getPreviewChars,
+	getPreviewLines,
+	getTopicSplit,
+	type IndentMode,
+	LINES_DEFAULT,
+	LINES_MAX,
+	LINES_MIN,
+	setIndentMode,
+	setPreviewChars,
+	setPreviewLines,
+	setTopicSplit,
+	SPLIT_DEFAULT,
+	SPLIT_MAX,
+	SPLIT_MIN,
+} from '../client/glasses-layout'
+import { parseConnectPayload, scanQrFromCamera } from '../qr-scanner'
+import { installDebugConsole } from '../debug-console'
+import { runReconcile } from '../App'
+import { InfoPopover } from '../components/InfoPopover'
+import { BugReportCard } from '../components/BugReportCard'
+import {
+	DirectionCalibrator,
+	type CalibrationState,
+	type ImuSample,
+} from '../UI/head-gestures'
+
+// Local title row used by every settings card. Replaces the toolkit's
+// SectionHeader (which adds 24 px top margin we don't want here) so each
+// card starts flush at the top.
+function CardTitle({
+	title,
+	action,
+	className = '',
+}: {
+	title: string
+	action?: React.ReactNode
+	className?: string
+}) {
+	return (
+		<div className={`flex items-center justify-between mb-2 ${className}`}>
+			<span className="text-default-title text-text">{title}</span>
+			{action}
+		</div>
+	)
+}
+
+// Chevron used by the collapsible cards. Rotates 180° based on `open`.
+function CollapseChevron({ open }: { open: boolean }) {
+	return open ? (
+		<IcGuideChevronDrillUp width={18} height={18} className="text-text-dim" />
+	) : (
+		<IcGuideChevronDrillDown width={18} height={18} className="text-text-dim" />
+	)
+}
+
+// Tri-state status dot for the server header. Replaces the toolkit's
+// binary StatusDot so we can paint:
+//   connected → green   (positive)
+//   updating  → yellow  (accent-warning) — when the persisted updating
+//                                          flag is on (Bucket-2 wiring)
+//   error     → red     (negative)
+//   idle      → grey    (text-muted)
+type ServerStateKind = 'connected' | 'updating' | 'error' | 'idle'
+
+function ServerStateDot({ kind }: { kind: ServerStateKind }) {
+	const color = (() => {
+		switch (kind) {
+			case 'connected':
+				return 'var(--color-positive)'
+			case 'updating':
+				return 'var(--color-accent-warning)'
+			case 'error':
+				return 'var(--color-negative)'
+			default:
+				return 'var(--color-text-muted)'
+		}
+	})()
+	return (
+		<span
+			className="size-2.5 rounded-full shrink-0"
+			style={{ background: color }}
+			aria-hidden
+		/>
+	)
+}
+
+// ── OpenRouter API key ────────────────────────────────────────────────────────
+
+function OpenRouterCard() {
+	const [keyInput, setKeyInput] = useState('')
+	const [savedKey, setSavedKey] = useState<string | null>(() => getApiKey())
+	const [model, setModelState] = useState<string>(() => getOpenRouterModel())
+	const [modelIsDefault, setModelIsDefault] = useState<boolean>(() =>
+		isOpenRouterModelDefault(),
+	)
+	const [usage, setUsage] = useState<UsageSummary | null>(null)
+	const [usageError, setUsageError] = useState<string | null>(null)
+	const [usageLoading, setUsageLoading] = useState(false)
+	const [pickerOpen, setPickerOpen] = useState(false)
+	const [copied, setCopied] = useState(false)
+	const errors = useOpenRouterErrors()
+
+	const refreshUsage = useCallback(async (key: string | null) => {
+		if (!key) {
+			setUsage(null)
+			setUsageError(null)
+			return
+		}
+		setUsageLoading(true)
+		setUsageError(null)
+		try {
+			const u = await fetchOpenRouterUsage(key)
+			setUsage(u)
+		} catch (err) {
+			setUsage(null)
+			setUsageError(err instanceof Error ? err.message : String(err))
+		} finally {
+			setUsageLoading(false)
+		}
+	}, [])
+
+	useEffect(() => {
+		void refreshUsage(savedKey)
+	}, [savedKey, refreshUsage])
+
+	// Re-sync from persistence on mount. The useState lazy initializer
+	// runs once when the component first renders — if the OpenRouterCard
+	// happened to mount before the bridge-backed persistence finished
+	// hydrating (or if the value was set in a path the React tree didn't
+	// observe), savedKey would stick at null and this card would render
+	// the form even though a key is on disk. Cheap re-read fixes both.
+	useEffect(() => {
+		const key = getApiKey()
+		if (key !== savedKey) setSavedKey(key)
+		const m = getOpenRouterModel()
+		if (m !== model) setModelState(m)
+		const isDef = isOpenRouterModelDefault()
+		if (isDef !== modelIsDefault) setModelIsDefault(isDef)
+		// Empty deps: only on mount. Subsequent state changes flow
+		// through the existing setters.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [])
+
+	const onSave = useCallback(() => {
+		setApiKey(keyInput)
+		setKeyInput('')
+		setSavedKey(getApiKey())
+	}, [keyInput])
+
+	const onClearKey = useCallback(() => {
+		setApiKey('')
+		setSavedKey(null)
+		setUsage(null)
+		setUsageError(null)
+	}, [])
+
+	const onPickModel = useCallback((picked: string) => {
+		setOpenRouterModel(picked)
+		setModelState(getOpenRouterModel())
+		setModelIsDefault(isOpenRouterModelDefault())
+		setPickerOpen(false)
+	}, [])
+
+	const onCopyKey = useCallback(async () => {
+		if (!savedKey) return
+		try {
+			await navigator.clipboard?.writeText(savedKey)
+			setCopied(true)
+			setTimeout(() => setCopied(false), 1500)
+		} catch {
+			// no-op
+		}
+	}, [savedKey])
+
+	return (
+		<Card>
+			{/* Title row — same layout regardless of saved/unsaved state. */}
+			<div className="flex items-center gap-2 mb-2">
+				<StatusDot connected={!!savedKey} />
+				<span className="text-default-title text-text">OpenRouter API key</span>
+				<InfoPopover title="OpenRouter API key">
+					<p>
+						An OpenRouter API key lets the phone make AI calls (summaries,
+						voice Q&amp;A) using OpenRouter's model gateway.
+					</p>
+					<p>
+						You only need this if your Nutshell server isn't running a
+						local LLM. Start the server with{' '}
+						<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
+							--ollama
+						</code>{' '}
+						and the phone routes calls there instead. With both
+						configured, OpenRouter is the fallback for when the local
+						model is unreachable.
+					</p>
+					<p>
+						<strong>Per-client storage</strong>
+					</p>
+					<p>
+						Each client (phone, browser extension) stores its own copy of
+						the key locally — they don't sync. If you rotate the key, paste
+						the new one into both.
+					</p>
+				</InfoPopover>
+				<a
+					href="https://openrouter.ai/keys"
+					target="_blank"
+					rel="noreferrer noopener"
+					className="ml-auto text-[13px] tracking-[-0.13px] text-text-dim hover:text-text"
+				>
+					Get a key ↗
+				</a>
+			</div>
+
+			{savedKey ? (
+				<>
+					{/* Saved-key view: flat list of rows, one per concern, all
+					    visible. Mirrors the server card's expanded panel
+					    pattern. No collapsible — only one card on this side. */}
+					<dl className="flex flex-col gap-3">
+						<DetailRow
+							label="Key"
+							value={
+								<div className="flex items-center gap-2 min-w-0">
+									<span className="font-mono text-[13px] text-text truncate min-w-0 flex-1">
+										{maskKey(savedKey)}
+									</span>
+									<CopyButton copied={copied} onClick={() => void onCopyKey()} />
+									<IconBtn
+										label="Remove key"
+										onClick={onClearKey}
+										icon={<IcEditCross width={14} height={14} />}
+									/>
+								</div>
+							}
+						/>
+						<DetailRow
+							label="Usage"
+							value={
+								<div className="flex items-center gap-2 min-w-0">
+									<span className="text-[13px] text-text truncate min-w-0 flex-1">
+										{usageLoading
+											? 'Loading…'
+											: usageError
+												? 'Unavailable'
+												: usage
+													? formatUsage(usage)
+													: '—'}
+									</span>
+									<IconBtn
+										label="Refresh usage"
+										onClick={() => void refreshUsage(savedKey)}
+										icon={<IcEditRedo width={14} height={14} />}
+									/>
+								</div>
+							}
+						/>
+						<DetailRow
+							label="Model"
+							value={
+								<div className="flex items-center gap-2 min-w-0">
+									<span className="font-mono text-[13px] text-text truncate min-w-0 flex-1">
+										{model}
+										{modelIsDefault && (
+											<span className="ml-2 text-[11px] text-text-dim font-normal tracking-normal">
+												default
+											</span>
+										)}
+									</span>
+									<button
+										type="button"
+										onClick={() => setPickerOpen(true)}
+										className="h-7 px-2 rounded-[6px] border border-border text-[12px] tracking-[-0.12px] text-text-dim hover:text-text hover:bg-surface-light transition-colors"
+									>
+										Change
+									</button>
+								</div>
+							}
+						/>
+					</dl>
+
+					{/* Error log — appears only when there's something to show.
+					    Same inline-chevron pattern as the server card's
+					    expanded section: tap the V to reveal full HTTP detail
+					    below the row, X dismisses that entry. Capped at 5 in
+					    the singleton; oldest drops first. */}
+					{errors.length > 0 && (
+						<>
+							<Divider className="my-3" />
+							<div className="flex flex-col gap-1">
+								<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-1">
+									Recent errors
+								</div>
+								{errors.map((e) => (
+									<ErrorLogRow key={e.id} entry={e} />
+								))}
+							</div>
+						</>
+					)}
+				</>
+			) : (
+				<InputGroup>
+					<Input
+						type="password"
+						placeholder="sk-or-…"
+						autoComplete="off"
+						value={keyInput}
+						onChange={(e) => setKeyInput(e.target.value)}
+					/>
+					<YellowButton
+						onClick={onSave}
+						disabled={!keyInput.trim()}
+						tone={keyInput.trim() ? 'yellow' : 'auto'}
+					>
+						Save
+					</YellowButton>
+				</InputGroup>
+			)}
+
+			{pickerOpen && savedKey && (
+				<ModelPickerDialog
+					apiKey={savedKey}
+					current={model}
+					onClose={() => setPickerOpen(false)}
+					onPick={onPickModel}
+				/>
+			)}
+		</Card>
+	)
+}
+
+function ErrorLogRow({ entry }: { entry: { id: string; short: string; detail?: string } }) {
+	const [open, setOpen] = useState(false)
+	return (
+		<div className="flex flex-col">
+			<div className="flex items-center gap-2">
+				<span className="text-[13px] text-negative tracking-[-0.13px] truncate flex-1">
+					Error: {entry.short}
+				</span>
+				{entry.detail && (
+					<button
+						type="button"
+						onClick={() => setOpen((v) => !v)}
+						aria-label={open ? 'Hide details' : 'Show details'}
+						title={open ? 'Hide details' : 'Show details'}
+						className="size-7 inline-flex shrink-0 items-center justify-center rounded-[6px] text-text-dim hover:text-text hover:bg-surface-light transition-colors"
+					>
+						{open ? (
+							<IcGuideChevronDrillUp width={14} height={14} />
+						) : (
+							<IcGuideChevronDrillDown width={14} height={14} />
+						)}
+					</button>
+				)}
+				<button
+					type="button"
+					onClick={() => dismissOpenRouterError(entry.id)}
+					aria-label="Dismiss"
+					title="Dismiss"
+					className="size-7 inline-flex shrink-0 items-center justify-center rounded-[6px] text-text-dim hover:text-negative hover:bg-negative-alpha transition-colors"
+				>
+					<IcEditCross width={14} height={14} />
+				</button>
+			</div>
+			{open && entry.detail && (
+				<pre className="mt-1 mb-1 rounded-[6px] bg-surface-light px-3 py-2 text-[12px] tracking-[-0.12px] text-text font-mono whitespace-pre-wrap break-words max-h-[200px] overflow-auto">
+					{entry.detail}
+				</pre>
+			)}
+		</div>
+	)
+}
+
+function formatUsage(u: UsageSummary): string {
+	const usage = typeof u.total_usage === 'number' ? u.total_usage : 0
+	const total = typeof u.total_credits === 'number' ? u.total_credits : null
+	const usd = (n: number) => `$${n.toFixed(2)}`
+	if (total != null) return `${usd(usage)} of ${usd(total)}`
+	return usd(usage)
+}
+
+// ── Nutshell server (collapsible) ────────────────────────────────────────────
+
+// LocalStorage flag — once the user dismisses the setup-hint dialog,
+// we don't show it again. Re-shown automatically if they later disconnect
+// AND haven't tapped "Don't show again" — but in practice once-per-install
+// is fine.
+const SETUP_HINT_DISMISSED = 'nutshell:setup-hint-dismissed'
+
+function NutshellServerCard() {
+	const { glassesApp, store } = useAppCtx()
+	useAppBump(store)
+	const [host, setHost] = useState('')
+	const [key, setKey] = useState('')
+	const [connectError, setConnectError] = useState<string | null>(null)
+	const [scanning, setScanning] = useState(false)
+	const [connecting, setConnecting] = useState(false)
+	const [expanded, setExpanded] = useState(false)
+	const [showKey, setShowKey] = useState(false)
+	const [copied, setCopied] = useState<'ip' | 'key' | 'version' | null>(null)
+	const [showSetupHint, setShowSetupHint] = useState(
+		() => !localStorage.getItem(SETUP_HINT_DISMISSED) && !getDocServer(),
+	)
+
+	const server = getDocServer()
+	const session = server ? getSessionState(server.id) : null
+	const sessionStatus = session?.status ?? 'idle'
+	const llmServer = getLlmCapableServer()
+
+	const onScan = useCallback(async () => {
+		setScanning(true)
+		setConnectError(null)
+		try {
+			const text = await scanQrFromCamera()
+			if (!text) return
+			const parsed = parseConnectPayload(text)
+			if (!parsed) {
+				setConnectError("QR didn't include a Nutshell URL with ?key=…")
+				return
+			}
+			setHost(parsed.host)
+			setKey(parsed.key)
+		} catch (err) {
+			setConnectError(err instanceof Error ? err.message : String(err))
+		} finally {
+			setScanning(false)
+		}
+	}, [])
+
+	const onConnect = useCallback(async () => {
+		const raw = host.trim().replace(/\/$/, '')
+		const url = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
+		const trimmedKey = key.trim()
+		if (!raw || !trimmedKey) return
+		setConnecting(true)
+		setConnectError(null)
+		try {
+			const healthRes = await fetch(`${url}/health`)
+			if (!healthRes.ok) throw new Error(`Server returned ${healthRes.status}`)
+			const health = (await healthRes.json()) as { ok: boolean; name: string }
+			const entry = {
+				id: crypto.randomUUID(),
+				name: health.name || url,
+				url,
+				key: trimmedKey,
+			}
+			addDocServer(entry)
+			setHost('')
+			setKey('')
+			void connectServer(entry, () => {
+				store.bump()
+				void glassesApp.onDocUpdate()
+			})
+			store.bump()
+		} catch (err) {
+			setConnectError(`Failed: ${err instanceof Error ? err.message : String(err)}`)
+		} finally {
+			setConnecting(false)
+		}
+	}, [host, key, glassesApp, store])
+
+	const onDisconnect = useCallback(() => {
+		if (!server) return
+		disconnectServer(server.id)
+		clearDocServer()
+		setExpanded(false)
+		store.bump()
+		void glassesApp.onDocUpdate()
+	}, [server, glassesApp, store])
+
+	const copyToClipboard = useCallback(
+		async (text: string, kind: 'ip' | 'key' | 'version') => {
+			try {
+				await navigator.clipboard?.writeText(text)
+				setCopied(kind)
+				setTimeout(() => setCopied((c) => (c === kind ? null : c)), 1500)
+			} catch {
+				// no-op — surface failure silently; user can still see the value
+			}
+		},
+		[],
+	)
+
+	const llmLine = (() => {
+		if (!llmServer) return 'No LLM'
+		return llmServer.model || 'Available'
+	})()
+
+	const formValid = host.trim() && key.trim()
+
+	return (
+		<>
+			<Card>
+				{server ? (
+					<>
+						{/* Collapsed header row — tap toggles expand. The setup-hint
+						    dialog already covers what the server is and how to start
+						    it, so this row stays a pure status indicator. The dot
+						    color carries the current state (green connected, yellow
+						    updating, red error, grey otherwise); the "Connected"
+						    subtitle row that used to live below the title was
+						    redundant with the dot and got dropped. Errors still
+						    surface via the subtitle when there's actionable detail. */}
+						<button
+							type="button"
+							onClick={() => setExpanded((v) => !v)}
+							className="w-full flex items-center justify-between gap-3 p-2 -m-2 rounded-[6px] hover:bg-surface-light transition-colors"
+						>
+							<div className="flex items-center gap-3 min-w-0">
+								<ServerStateDot
+									kind={
+										sessionStatus === 'connected'
+											? 'connected'
+											: sessionStatus === 'error'
+												? 'error'
+												: 'idle'
+									}
+								/>
+								<div className="min-w-0 text-left">
+									<div className="text-[15px] tracking-[-0.15px] text-text truncate">
+										{server.name}
+										{session?.version && (
+											<span
+												className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[11px] font-mono tracking-normal align-middle bg-surface-light text-text-dim"
+											>
+												v{session.version}
+											</span>
+										)}
+									</div>
+									{sessionStatus === 'error' && (
+										<div className="text-[12px] text-text-dim truncate">
+											{`Error · ${session?.errorMessage ?? 'unreachable'}`}
+										</div>
+									)}
+								</div>
+							</div>
+							<CollapseChevron open={expanded} />
+						</button>
+
+						{expanded && (
+							<>
+								<Divider className="my-3" />
+								<dl className="flex flex-col gap-3">
+									<DetailRow
+										label="IP"
+										value={
+											<div className="flex items-center gap-2 min-w-0">
+												<span className="font-mono text-[13px] text-text truncate min-w-0 flex-1">
+													{server.url}
+												</span>
+												<CopyButton
+													copied={copied === 'ip'}
+													onClick={() => void copyToClipboard(server.url, 'ip')}
+												/>
+											</div>
+										}
+									/>
+									<DetailRow
+										label="API key"
+										value={
+											<div className="flex items-center gap-2 min-w-0">
+												<span className="font-mono text-[13px] text-text truncate min-w-0 flex-1">
+													{showKey ? server.key : maskKey(server.key)}
+												</span>
+												<IconBtn
+													label={showKey ? 'Hide key' : 'Show key'}
+													onClick={() => setShowKey((v) => !v)}
+													icon={
+														showKey ? (
+															<IcStatusEyeClosed width={16} height={16} />
+														) : (
+															<IcStatusEyeOpen width={16} height={16} />
+														)
+													}
+												/>
+												<CopyButton
+													copied={copied === 'key'}
+													onClick={() => void copyToClipboard(server.key, 'key')}
+												/>
+											</div>
+										}
+									/>
+									<DetailRow
+										label="LLM"
+										value={
+											<span className="text-[13px] text-text">{llmLine}</span>
+										}
+									/>
+									{(session?.version || session?.gitSha) && (
+										<DetailRow
+											label="Build"
+											value={
+												<div className="flex items-center gap-2 min-w-0">
+													<span className="font-mono text-[13px] text-text truncate min-w-0 flex-1">
+														{session.version ? `v${session.version}` : ''}
+														{session.version && session.gitSha ? ' · ' : ''}
+														{session.gitSha ?? ''}
+													</span>
+													<CopyButton
+														copied={copied === 'version'}
+														onClick={() => {
+															const tag = [
+																session.version ? `v${session.version}` : null,
+																session.gitSha,
+															].filter(Boolean).join(' · ')
+															void copyToClipboard(tag, 'version')
+														}}
+													/>
+												</div>
+											}
+										/>
+									)}
+								</dl>
+								{/* Wide destructive action — spans the card width so it
+								    reads as the primary footer for the expanded panel.
+								    For non-connected (error) state, falls back to a
+								    smaller "Edit" button so the user can re-enter creds. */}
+								{sessionStatus === 'connected' ? (
+									<button
+										type="button"
+										onClick={onDisconnect}
+										aria-label="Disconnect server"
+										className="w-full mt-3 h-10 inline-flex items-center justify-center rounded-[6px] border border-negative text-negative hover:bg-negative-alpha transition-colors text-[15px] tracking-[-0.15px]"
+									>
+										Disconnect server
+									</button>
+								) : (
+									<div className="flex justify-end gap-2 mt-3">
+										<button
+											type="button"
+											onClick={onDisconnect}
+											aria-label="Edit server"
+											className="inline-flex items-center justify-center h-9 px-3 rounded-[6px] border border-border text-[15px] hover:bg-surface-light transition-colors"
+											style={{ color: '#3b82f6' }}
+										>
+											Edit
+										</button>
+									</div>
+								)}
+							</>
+						)}
+					</>
+				) : (
+					<div className="flex flex-col gap-2">
+						<Input
+							type="text"
+							placeholder="Server IP"
+							value={host}
+							onChange={(e) => setHost(e.target.value)}
+						/>
+						<Input
+							type="text"
+							placeholder="API key"
+							autoComplete="off"
+							value={key}
+							onChange={(e) => setKey(e.target.value)}
+						/>
+						<div className="flex gap-2">
+							<button
+								type="button"
+								onClick={onScan}
+								disabled={scanning || connecting}
+								aria-label="Scan QR"
+								title="Scan QR"
+								className="inline-flex items-center justify-center size-9 rounded-[6px] bg-surface-light text-text-dim hover:bg-surface-lighter hover:text-text transition-colors disabled:opacity-50"
+							>
+								<IcFeatScan width={18} height={18} />
+							</button>
+							<YellowButton
+								onClick={onConnect}
+								disabled={connecting || !formValid}
+								tone={formValid ? 'yellow' : 'auto'}
+								className="flex-1"
+							>
+								{connecting ? 'Connecting…' : 'Connect'}
+							</YellowButton>
+						</div>
+						{connectError && (
+							<div className="flex items-start justify-between gap-2 px-3 py-2 rounded-[6px] bg-surface border border-negative/40">
+								<span className="text-[13px] text-negative tracking-[-0.13px] flex-1">
+									{connectError}
+								</span>
+								<button
+									type="button"
+									onClick={() => setConnectError(null)}
+									aria-label="Dismiss"
+									className="size-6 inline-flex shrink-0 items-center justify-center rounded-[6px] text-negative hover:bg-negative-alpha"
+								>
+									<IcEditTrash width={12} height={12} />
+								</button>
+							</div>
+						)}
+					</div>
+				)}
+
+				<Divider className="my-3" />
+
+				<LlmRoutingControls />
+			</Card>
+
+			{showSetupHint && !server && (
+				<SetupHintDialog
+					onClose={() => setShowSetupHint(false)}
+					onDontShowAgain={() => {
+						localStorage.setItem(SETUP_HINT_DISMISSED, '1')
+						setShowSetupHint(false)
+					}}
+				/>
+			)}
+		</>
+	)
+}
+
+function CopyButton({
+	copied,
+	onClick,
+}: {
+	copied: boolean
+	onClick: () => void
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			aria-label={copied ? 'Copied' : 'Copy'}
+			title={copied ? 'Copied' : 'Copy'}
+			className="size-7 inline-flex shrink-0 items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim"
+		>
+			{copied ? (
+				<IcStatusCheckmark width={16} height={16} className="text-positive" />
+			) : (
+				<IcCopy width={16} height={16} />
+			)}
+		</button>
+	)
+}
+
+function SetupHintDialog({
+	onClose,
+	onDontShowAgain,
+}: {
+	onClose: () => void
+	onDontShowAgain: () => void
+}) {
+	return (
+		<div
+			className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-overlay"
+			onClick={onClose}
+		>
+			<div
+				className="w-full max-w-md rounded-[10px] bg-surface p-5 shadow-xl"
+				onClick={(e) => e.stopPropagation()}
+			>
+				<h3 className="text-default-title text-text">Set up a Nutshell server</h3>
+				<p className="text-[14px] text-text-dim tracking-[-0.14px] mt-2">
+					Run a Nutshell server on your computer, then connect this phone to it.
+				</p>
+				<ol className="text-[15px] tracking-[-0.15px] text-text mt-3 space-y-2 list-decimal pl-4">
+					<li>
+						Install the <strong>Nutshell</strong> VS Code extension and open
+						the folder you want to share, or run{' '}
+						<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
+							npx nutshell-server
+						</code>{' '}
+						in a terminal.
+					</li>
+					<li>
+						The terminal (or extension) prints a QR code, an IP, and an
+						API key.
+					</li>
+					<li>
+						Tap{' '}
+						<span className="inline-flex items-center justify-center align-[-3px] size-6 rounded-[4px] bg-surface-light text-text-dim">
+							<IcFeatScan width={14} height={14} />
+						</span>{' '}
+						here, or paste the IP and key by hand.
+					</li>
+				</ol>
+				<div className="flex justify-end gap-2 mt-4">
+					<button
+						type="button"
+						onClick={onDontShowAgain}
+						className="h-9 px-3 rounded-[6px] text-[13px] text-text-dim hover:text-text"
+					>
+						Don't show again
+					</button>
+					<button
+						type="button"
+						onClick={onClose}
+						style={{ color: '#1a1a1a' }}
+						className="h-9 px-4 rounded-[6px] bg-accent-warning text-[15px]"
+					>
+						Got it
+					</button>
+				</div>
+			</div>
+		</div>
+	)
+}
+
+function DetailRow({
+	label,
+	value,
+}: {
+	label: string
+	value: React.ReactNode
+}) {
+	return (
+		<div className="flex items-start gap-3">
+			<dt className="w-16 shrink-0 text-[13px] text-text-dim tracking-[-0.13px] pt-0.5">
+				{label}
+			</dt>
+			<dd className="flex-1 min-w-0">{value}</dd>
+		</div>
+	)
+}
+
+function IconBtn({
+	icon,
+	onClick,
+	label,
+}: {
+	icon: React.ReactNode
+	onClick: () => void
+	label: string
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			aria-label={label}
+			title={label}
+			className="size-7 inline-flex shrink-0 items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim"
+		>
+			{icon}
+		</button>
+	)
+}
+
+function maskKey(k: string): string {
+	if (!k) return ''
+	if (k.length <= 8) return '•'.repeat(k.length)
+	return `••••${k.slice(-4)}`
+}
+
+// ── LLM routing — single SegmentedControl ────────────────────────────────────
+
+type RoutingMode = 'off' | 'prefer' | 'hard'
+
+function readRoutingMode(): RoutingMode {
+	if (!getUseServerLlm()) return 'off'
+	if (getHardPreferLocal()) return 'hard'
+	return 'prefer'
+}
+
+function applyRoutingMode(mode: RoutingMode) {
+	if (mode === 'off') {
+		setUseServerLlm(false)
+		setHardPreferLocal(false)
+	} else if (mode === 'prefer') {
+		setUseServerLlm(true)
+		setHardPreferLocal(false)
+	} else {
+		setUseServerLlm(true)
+		setHardPreferLocal(true)
+	}
+}
+
+function LlmRoutingControls() {
+	const { store } = useAppCtx()
+	useAppBump(store)
+	const [mode, setMode] = useState<RoutingMode>(() => readRoutingMode())
+	// Track the raw input string so the user can clear/edit freely. The
+	// previous controlled-by-number setup rejected any keystroke that left
+	// the field temporarily invalid (empty string → parseInt NaN → no-op
+	// → input snaps back to its prior value), making it impossible to
+	// backspace from "5" to type a new digit.
+	const [retryRaw, setRetryRaw] = useState(() => String(getLocalRetryCount()))
+
+	const onModeChange = useCallback(
+		(next: RoutingMode) => {
+			setMode(next)
+			applyRoutingMode(next)
+			store.bump()
+		},
+		[store],
+	)
+
+	const onRetryChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+		const raw = e.target.value
+		setRetryRaw(raw)
+		// Persist whenever the input parses to a valid in-range number.
+		// Out-of-range and empty inputs are tolerated in the field while
+		// editing; onBlur snaps back to the last persisted value.
+		const n = Number.parseInt(raw, 10)
+		if (Number.isFinite(n) && n >= 0 && n <= 5) {
+			setLocalRetryCount(n)
+		}
+	}, [])
+
+	const onRetryBlur = useCallback(() => {
+		// If the field is empty or out of range when focus leaves, snap
+		// back to whatever's persisted so the input doesn't display
+		// nonsense.
+		const n = Number.parseInt(retryRaw, 10)
+		if (!Number.isFinite(n) || n < 0 || n > 5) {
+			setRetryRaw(String(getLocalRetryCount()))
+		} else {
+			setRetryRaw(String(n))
+		}
+	}, [retryRaw])
+
+	return (
+		<div className="flex flex-col gap-3">
+			<div>
+				<div className="flex items-center gap-1 mb-2">
+					<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+						Local LLM routing
+					</span>
+					<InfoPopover title="Local LLM routing">
+						<p>
+							Picks where AI summaries and voice Q&amp;A run. Local LLM
+							means an Ollama instance on the connected server (start it
+							with{' '}
+							<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
+								--ollama
+							</code>
+							); otherwise calls go to OpenRouter.
+						</p>
+						<p>
+							<strong>Off</strong>
+						</p>
+						<p>Always uses OpenRouter — local LLM is never tried.</p>
+						<p>
+							<strong>Prefer</strong>
+						</p>
+						<p>
+							Tries the local LLM first; falls back to OpenRouter if it's
+							unreachable or refuses the request.
+						</p>
+						<p>
+							<strong>Strict</strong>
+						</p>
+						<p>
+							Commits to the local LLM and fails the request if it's
+							unreachable. Use when you don't want any prompts leaving your
+							machine.
+						</p>
+						<p>
+							<strong>Retry limit</strong>
+						</p>
+						<p>
+							How many times to retry the local LLM on a schema-validation
+							failure before giving up. Only matters when there's no
+							OpenRouter key to fall back to.
+						</p>
+					</InfoPopover>
+				</div>
+				<SegmentedControl
+					className="flex w-full"
+					size="small"
+					options={[
+						{ value: 'off', label: 'Off' },
+						{ value: 'prefer', label: 'Prefer' },
+						{ value: 'hard', label: 'Strict' },
+					]}
+					value={mode}
+					onValueChange={(v) => onModeChange(v as RoutingMode)}
+				/>
+			</div>
+			{/* Retry-limit row: bigger label sized to read as a peer of the
+			    number input next to it, both vertically centered on the same
+			    line. */}
+			<div className="flex items-center justify-between gap-3">
+				<span className="text-default-title text-text">Retry limit</span>
+				<Input
+					type="number"
+					min={0}
+					max={5}
+					step={1}
+					value={retryRaw}
+					onChange={onRetryChange}
+					onBlur={onRetryBlur}
+					className="w-16 text-center"
+				/>
+			</div>
+		</div>
+	)
+}
+
+// ── Glasses layout ────────────────────────────────────────────────────────────
+
+function LayoutCard() {
+	const { glassesApp } = useAppCtx()
+	const [indent, setIndent] = useState<IndentMode>(() => getIndentMode())
+	const [split, setSplit] = useState<number>(() => getTopicSplit())
+
+	// Same edit-without-rejecting-empty pattern as the LLM retry input —
+	// the controlled-by-number form rejects mid-edit invalid states like
+	// "" or "1" (during typing "12"), so we keep a raw string mirror and
+	// only persist when it parses to a valid in-range number.
+	const [charsRaw, setCharsRaw] = useState(() => String(getPreviewChars()))
+	const [linesRaw, setLinesRaw] = useState(() => String(getPreviewLines()))
+
+	const onIndentChange = useCallback((next: IndentMode) => {
+		setIndent(next)
+		setIndentMode(next)
+	}, [])
+
+	const onSplitChange = useCallback((next: number) => {
+		setSplit(next)
+		setTopicSplit(next)
+	}, [])
+
+	const onCharsChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+		const raw = e.target.value
+		setCharsRaw(raw)
+		const n = Number.parseInt(raw, 10)
+		if (Number.isFinite(n) && n >= CHARS_MIN && n <= CHARS_MAX) {
+			setPreviewChars(n)
+		}
+	}, [])
+
+	const onCharsBlur = useCallback(() => {
+		const n = Number.parseInt(charsRaw, 10)
+		if (!Number.isFinite(n) || n < CHARS_MIN || n > CHARS_MAX) {
+			setCharsRaw(String(getPreviewChars()))
+		} else {
+			setCharsRaw(String(n))
+		}
+	}, [charsRaw])
+
+	const onLinesChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+		const raw = e.target.value
+		setLinesRaw(raw)
+		const n = Number.parseInt(raw, 10)
+		if (Number.isFinite(n) && n >= LINES_MIN && n <= LINES_MAX) {
+			setPreviewLines(n)
+		}
+	}, [])
+
+	const onLinesBlur = useCallback(() => {
+		const n = Number.parseInt(linesRaw, 10)
+		if (!Number.isFinite(n) || n < LINES_MIN || n > LINES_MAX) {
+			setLinesRaw(String(getPreviewLines()))
+		} else {
+			setLinesRaw(String(n))
+		}
+	}, [linesRaw])
+
+	const onResetDefaults = useCallback(() => {
+		setIndent('auto')
+		setIndentMode('auto')
+		setSplit(SPLIT_DEFAULT)
+		setTopicSplit(SPLIT_DEFAULT)
+		setPreviewChars(CHARS_DEFAULT)
+		setCharsRaw(String(CHARS_DEFAULT))
+		setPreviewLines(LINES_DEFAULT)
+		setLinesRaw(String(LINES_DEFAULT))
+	}, [])
+
+	const onRefresh = useCallback(() => {
+		void glassesApp.repush()
+	}, [glassesApp])
+
+	return (
+		<Card>
+			<CardTitle
+				title="Glasses layout"
+				action={
+					<InfoPopover title="Glasses layout">
+						<p>
+							Controls how long-form content renders on the glasses. Settings
+							apply to the doc-home file list and the overview screen (chapter
+							list + preview).
+						</p>
+						<p>
+							<strong>Indent</strong>
+						</p>
+						<p>
+							<em>Auto</em> — when a project mixes folders and root files, files
+							inside folders are shown indented under their folder row.
+						</p>
+						<p>
+							<em>Flat</em> — never indent. Files-in-folders display flush with
+							root files, freeing two characters of horizontal space per row.
+						</p>
+						<p>
+							<strong>Topic column width</strong>
+						</p>
+						<p>
+							Width of the chapter list on the overview screen. Wider lets more
+							of each heading show before truncation; the preview shrinks and
+							shifts right by the same amount.
+						</p>
+						<p>
+							<strong>Preview characters / lines</strong>
+						</p>
+						<p>
+							Maximum text shown in the preview pane before it&apos;s
+							truncated. Both caps must keep the preview content inside its
+							fixed-height container — if it overflows, the preview becomes
+							internally scrollable and the bottom-trigger gesture for advancing
+							into reading view is consumed by scroll-to-end instead. If you
+							narrow the column, dial these down until the preview no longer
+							overflows.
+						</p>
+					</InfoPopover>
+				}
+			/>
+			<div className="flex flex-col gap-3">
+				<div>
+					<div className="text-[13px] text-text-dim tracking-[-0.13px] mb-2">
+						Indent
+					</div>
+					<SegmentedControl
+						className="flex w-full"
+						size="small"
+						options={[
+							{ value: 'auto', label: 'Auto' },
+							{ value: 'flat', label: 'Flat' },
+						]}
+						value={indent}
+						onValueChange={(v) => onIndentChange(v as IndentMode)}
+					/>
+				</div>
+				<div>
+					<div className="flex items-center justify-between mb-2">
+						<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+							Topic column width
+						</span>
+						<span className="text-[13px] text-text-dim font-mono">
+							{split} px
+						</span>
+					</div>
+					<Slider
+						min={SPLIT_MIN}
+						max={SPLIT_MAX}
+						step={4}
+						value={split}
+						onChange={onSplitChange}
+					/>
+				</div>
+				<div className="flex items-center justify-between gap-3">
+					<span className="text-default-title text-text">Preview chars</span>
+					<Input
+						type="number"
+						min={CHARS_MIN}
+						max={CHARS_MAX}
+						step={10}
+						value={charsRaw}
+						onChange={onCharsChange}
+						onBlur={onCharsBlur}
+						className="w-20 text-center"
+					/>
+				</div>
+				<div className="flex items-center justify-between gap-3">
+					<span className="text-default-title text-text">Preview lines</span>
+					<Input
+						type="number"
+						min={LINES_MIN}
+						max={LINES_MAX}
+						step={1}
+						value={linesRaw}
+						onChange={onLinesChange}
+						onBlur={onLinesBlur}
+						className="w-20 text-center"
+					/>
+				</div>
+				<div className="flex gap-2">
+					<YellowButton onClick={onRefresh} className="flex-1">
+						Refresh glasses
+					</YellowButton>
+					<button
+						type="button"
+						onClick={onResetDefaults}
+						className="flex-1 px-3 py-2 rounded-lg border border-border text-[13px] text-text-dim hover:text-text"
+					>
+						Reset to defaults
+					</button>
+				</div>
+			</div>
+		</Card>
+	)
+}
+
+// ── Head gestures ─────────────────────────────────────────────────────────────
+
+function HeadGesturesCard() {
+	const { headGestures } = useAppCtx()
+	const [up, setUp] = useState(() => headGestures.isLookUpEnabled())
+	const [down, setDown] = useState(() => headGestures.isLookDownEnabled())
+	const [calibrating, setCalibrating] = useState(false)
+	// Only populated while a calibration is in flight; the raw IMU stream
+	// is never shown to the user — the numbers were debug-only.
+	const [calibrationPrompt, setCalibrationPrompt] = useState<string>('')
+
+	const onUpChange = useCallback(
+		async (next: boolean) => {
+			setUp(next)
+			await headGestures.setLookUpEnabled(next)
+		},
+		[headGestures],
+	)
+	const onDownChange = useCallback(
+		async (next: boolean) => {
+			setDown(next)
+			await headGestures.setLookDownEnabled(next)
+		},
+		[headGestures],
+	)
+
+	const onCalibrate = useCallback(async () => {
+		setCalibrating(true)
+		setCalibrationPrompt('Get ready…')
+		const wasUp = headGestures.isLookUpEnabled()
+		const wasDown = headGestures.isLookDownEnabled()
+		const wasActive = headGestures.isActive()
+		if (!wasUp && !wasDown) await headGestures.setLookUpEnabled(true)
+		await headGestures.setActive(true)
+		headGestures.suspendDetection(true)
+
+		const calibrator = new DirectionCalibrator({
+			onStateChange: (s: CalibrationState) =>
+				setCalibrationPrompt(describeCalibration(s)),
+		})
+		const unsubscribe = headGestures.subscribeSample((sample: ImuSample) => {
+			calibrator.push(sample)
+			const s = calibrator.getState()
+			if (s.phase === 'done' && s.result) {
+				headGestures.setDirection(s.result)
+				setCalibrationPrompt('Calibration saved')
+				cleanup(true)
+			} else if (s.phase === 'failed') {
+				setCalibrationPrompt('Calibration failed')
+				cleanup(false)
+			}
+		})
+		calibrator.start(performance.now())
+
+		function cleanup(success: boolean) {
+			unsubscribe()
+			headGestures.suspendDetection(false)
+			if (!wasUp) void headGestures.setLookUpEnabled(false)
+			if (!wasDown) void headGestures.setLookDownEnabled(false)
+			void headGestures.setActive(wasActive)
+			// Briefly show the success/failure message, then go back to the
+			// idle state so the card is just the button again.
+			setTimeout(
+				() => {
+					setCalibrating(false)
+					setCalibrationPrompt('')
+				},
+				success ? 1500 : 2500,
+			)
+		}
+	}, [headGestures])
+
+	return (
+		<Card>
+			<CardTitle
+				title="Head gestures"
+				action={
+					<InfoPopover title="Head gestures">
+						<p>
+							Tilt your head while reading a note to trigger actions
+							hands-free. The IMU only streams while you're on the reading
+							screen so it doesn't drain battery elsewhere.
+						</p>
+						<p>
+							<strong>Look up to Ask</strong>
+						</p>
+						<p>
+							Opens the voice-Ask overlay so you can ask a follow-up
+							question about the note you're reading.
+						</p>
+						<p>
+							<strong>Look down for QA Bank</strong>
+						</p>
+						<p>
+							Opens the running list of every Ask you've made on this note.
+						</p>
+						<p>
+							<strong>Calibrate</strong>
+						</p>
+						<p>
+							Teaches the detector which axis is pitch on your head — needed
+							once after you put the glasses on. Look straight, then down,
+							then up, holding each for a beat.
+						</p>
+						<p>
+							<strong>Calibration failed</strong>
+						</p>
+						<p>
+							Means the IMU samples were too noisy or didn't span enough
+							range to fit a stable axis. Sit still, hold each pose a full
+							second, and try again — usually clears on the second attempt.
+						</p>
+					</InfoPopover>
+				}
+			/>
+			<div className="flex flex-col gap-1">
+				<ListItem
+					leading={
+						<IcFeatHeadupAngle width={20} height={20} className="text-text-dim" />
+					}
+					title="Look up to Ask"
+					trailing={<Toggle checked={up} onChange={onUpChange} />}
+				/>
+				<ListItem
+					leading={
+						<IcFeatHeadupAngle
+							width={20}
+							height={20}
+							className="text-text-dim"
+							style={{ transform: 'scaleY(-1)' }}
+						/>
+					}
+					title="Look down for QA Bank"
+					trailing={<Toggle checked={down} onChange={onDownChange} />}
+				/>
+			</div>
+			<div className="flex items-center gap-3 mt-2">
+				<YellowButton onClick={onCalibrate} disabled={calibrating}>
+					<IcEditDisplayAdj width={16} height={16} />
+					<span>{calibrating ? 'Calibrating…' : 'Calibrate'}</span>
+				</YellowButton>
+				{calibrating && calibrationPrompt && (
+					<span className="text-[13px] text-text-dim tracking-[-0.13px] flex-1 leading-[36px]">
+						{calibrationPrompt}
+					</span>
+				)}
+			</div>
+		</Card>
+	)
+}
+
+function describeCalibration(s: CalibrationState): string {
+	const pct = Math.round(s.holdProgress * 100)
+	switch (s.phase) {
+		case 'idle':
+			return '—'
+		case 'neutral':
+			return `Look straight ahead · ${pct}%`
+		case 'between-neutral-down':
+			return `Get ready to look DOWN · ${pct}%`
+		case 'down':
+			return `Hold looking DOWN · ${pct}%`
+		case 'between-down-up':
+			return `Get ready to look UP · ${pct}%`
+		case 'up':
+			return `Hold looking UP · ${pct}%`
+		case 'done':
+			return 'calibration saved'
+		case 'failed':
+			return `failed: ${s.error ?? 'unknown'}`
+	}
+}
+
+// ── Developer (collapsible top header + always-visible scrollable log) ───────
+
+function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
+	const logRef = useRef<HTMLDivElement | null>(null)
+	const clearRef = useRef<HTMLButtonElement | null>(null)
+	const installed = useRef(false)
+	const [expanded, setExpanded] = useState(false)
+
+	// installDebugConsole patches console.* to also write into a target
+	// container. We keep the patch up the moment the user opens the
+	// developer card so older entries flow into the log; if the card
+	// stays collapsed forever no harm done — the patched console still
+	// works, the log div is just hidden.
+	useEffect(() => {
+		if (expanded && !installed.current && logRef.current) {
+			installDebugConsole(logRef.current, clearRef.current)
+			installed.current = true
+		}
+	}, [expanded])
+
+	const onSync = useCallback(() => {
+		console.info('[developer] manual sync triggered')
+		void runReconcile()
+	}, [])
+
+	return (
+		<Card>
+			<button
+				type="button"
+				onClick={() => setExpanded((v) => !v)}
+				className="w-full flex items-center justify-between gap-3 p-1 -m-1 rounded-[6px] hover:bg-surface-light transition-colors"
+			>
+				<div className="flex items-center gap-2">
+					<IcStatusGlasses width={20} height={20} className="text-text-dim" />
+					<span className="text-[15px] tracking-[-0.15px] text-text">
+						Glasses:{' '}
+						<span className={bridgeReady ? 'text-positive' : 'text-text-dim'}>
+							{bridgeReady ? 'Connected' : 'Connecting…'}
+						</span>
+					</span>
+				</div>
+				<div className="flex items-center gap-1">
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation()
+							onSync()
+						}}
+						aria-label="Sync"
+						title="Sync"
+						className="size-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim"
+					>
+						<IcEditRedo width={18} height={18} />
+					</button>
+					<CollapseChevron open={expanded} />
+				</div>
+			</button>
+
+			{expanded && (
+				<>
+					<Divider className="my-3" />
+					<div className="flex items-center justify-between mb-2">
+						<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+							Connection log
+						</span>
+						<button
+							ref={clearRef}
+							type="button"
+							className="text-[12px] px-2 py-1 rounded-[6px] bg-surface-light text-text-dim hover:bg-surface-lighter"
+						>
+							Clear
+						</button>
+					</div>
+					<div
+						ref={logRef}
+						className="font-mono text-[11px] leading-snug max-h-56 overflow-y-auto rounded-[6px] bg-surface-light border border-border p-2"
+						role="log"
+						aria-live="polite"
+					/>
+				</>
+			)}
+		</Card>
+	)
+}
+
+// ── Top-level Settings view ──────────────────────────────────────────────────
+
+export function SettingsView({ bridgeReady }: { bridgeReady: boolean }) {
+	// Server first — sets up the free path (local LLM via --ollama). The
+	// paid OpenRouter fallback follows so users discover the no-cost
+	// option before reaching for their wallet. Bug report sits at the
+	// bottom so it doesn't compete with primary controls but is always
+	// reachable.
+	return (
+		<div className="flex flex-col gap-3 p-4">
+			<NutshellServerCard />
+			<OpenRouterCard />
+			<LayoutCard />
+			<HeadGesturesCard />
+			<DeveloperCard bridgeReady={bridgeReady} />
+			<BugReportCard />
+		</div>
+	)
+}

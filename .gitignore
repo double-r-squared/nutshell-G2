@@ -1,3 +1,9 @@
+# Dependencies and build output
+node_modules
+dist
+dist-ssr
+*.local
+
 # Logs
 logs
 *.log
@@ -7,12 +13,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
-
-# Editor directories and files
+# Editor / OS noise
 .vscode/*
 !.vscode/extensions.json
 .idea
@@ -22,3 +23,23 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Claude Code / agent workspace
+.claude/
+memory/
+
+# Personal scratch
+roadmap.md
+timeline.md
+
+# Even Hub packaging artifact (regenerated on deploy)
+*.ehpk
+
+# Secrets / runtime artifacts — NEVER commit
+.docs-api-key
+.nutshell-api-key
+.nutshell-server.pid
+.nutshell-server.log
+.env
+.env.*
+!.env.example

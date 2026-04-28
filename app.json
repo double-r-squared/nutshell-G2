@@ -1,0 +1,35 @@
+{
+  "package_id": "com.nate.nutshell",
+  "edition": "202601",
+  "name": "Nutshell",
+  "version": "0.18.0",
+  "min_app_version": "2.0.0",
+  "min_sdk_version": "0.0.10",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Fetches article text and summaries via OpenRouter and Jina Reader, and connects to the Nutshell server on the LAN or over Tailscale for doc streaming and browser-extension URL relay.",
+      "whitelist": [
+        "https://openrouter.ai/*",
+        "https://r.jina.ai/*",
+        "http://*",
+        "http://*/*",
+        "ws://*",
+        "ws://*/*",
+        "*"
+      ]
+    },
+    {
+      "name": "g2-microphone",
+      "desc": "Captures voice from the glasses microphone so you can ask questions about the currently open item and receive a spoken-context answer."
+    },
+    {
+      "name": "camera",
+      "desc": "Scans the QR code printed by the Nutshell server's terminal banner so you can connect with one tap instead of typing the IP and key by hand."
+    }
+  ],
+  "supported_languages": [
+    "en"
+  ]
+}

@@ -1,22 +1,63 @@
-# Even SDK Project
+# CLAUDE.md
 
-Even SDK docs are in `/docs/`. Search or read these when working with the SDK.
+This is the Claude Code entry point for the repo. The canonical project guide
+— repo layout, architecture, conventions, gotchas — lives in
+[`AGENTS.md`](AGENTS.md). **Read it before making changes.**
 
-- `docs/getting-started/` — overview, architecture, installation, first app
-- `docs/guides/` — display, input events, device APIs, page lifecycle, design guidelines
-- `docs/reference/` — CLI, simulator, packaging
-- `docs/community/` — resources
+This file only adds Claude-specific notes that don't belong in the
+vendor-neutral agent guide.
 
-## Glasses UI Flow (`src/glasses.ts`)
+---
 
-Three screens managed by `GlassesApp`:
+## Before editing code
 
-1. **Home** — list of past items in descending date order. Scroll to highlight, click to open.
-2. **Overview** — split view for the selected item. Left panel: scrollable section heading list (nav). Right panel: preview of the currently selected section. Scroll navigates sections; click enters reading mode at that section; double-click returns home.
-3. **Reading** — fullscreen text view starting at the section selected in overview. Content spans the full item via `textContainerUpgrade`; double-click returns to overview.
+1. Read [`AGENTS.md`](AGENTS.md) (section headings are signposts — skim first,
+   deep-read the sections relevant to your change).
+2. For Nutshell/server-facing work, also read
+   [`docs/nutshell-server/architecture.md`](docs/nutshell-server/architecture.md).
+3. For glasses screen changes, open the screen's source file under `src/UI/`
+   and skim its imports — screen state lives in `src/UI/controller.ts`,
+   rendering is split per screen.
 
-## Even SDK Quirks
+## Tooling quirks in this repo
 
-- On the simulator, overview input routing is inconsistent. A native list container did not receive scroll reliably; a text container with `isEventCapture: 1` worked. The preview (right panel) now holds event capture so the nav (left panel) doesn't receive firmware scroll events and avoids the scroll-bounce animation.
-- Keep the event-capturing overview preview container last in the page container order.
-- Some taps/double taps arrive as `sysEvent` with `eventSource` and no `eventType`; normalize those when handling overview/reading navigation.
+- **No test suite.** Verify type-safety with `npx tsc --noEmit`. For UI
+  changes run `npm run dev` and exercise the flow in a browser — the Vite
+  dev server renders the phone webview without needing the glasses.
+- **Deploying to glasses.** Build with `npm run build`, then package via the
+  Even Hub app. The `*.ehpk` file at repo root is an ephemeral packaging
+  artifact — `.gitignore`d, regenerated on every deploy.
+- **app.json version bump.** Required before every significant deploy
+  (see `feedback_version_bump` in [`../loggingagent.md`](../loggingagent.md)).
+  Patch for bug fixes, minor for features, major for breaking.
+
+## Memory
+
+The assistant's structured scratch lives in
+[`../loggingagent.md`](../loggingagent.md) at the workspace root — it
+follows the workspace, not any one repo. The previous per-repo
+`memory/` folder was consolidated there on 2026-04-26. Two standing
+reminders worth surfacing here:
+
+- User prefers terse output with no trailing recap of what you just did
+  — the diff speaks for itself.
+- Never mention the logging-agent file unless asked, and never dump its
+  content into regular project docs (AGENTS.md, CLAUDE.md, docs/).
+
+## Out-of-repo boundaries
+
+Three sibling packages live alongside this repo at
+`../nutshell-server/`, `../nutshell-browser/`, `../nutshell-vscode/`. Each has
+its own `AGENTS.md` / `CLAUDE.md`. **Do not** copy server or extension code
+into `even/`. Wire-format changes need coordinated edits in both repos —
+follow the procedure in AGENTS.md → "When to update docs".
+
+## Writing style in this codebase
+
+- Logs are `[scope] lowercase message` — no emojis, no exclamation points.
+- Comments default to *none*. When necessary, explain *why*, not *what*.
+- Documentation prose is professional and emoji-free, with the narrow
+  exception of icons that describe actual rendered UI strings
+  (e.g. describing the `📡 <Name>` row on the glasses).
+
+When in doubt, match the tone of the file you're editing.

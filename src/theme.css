@@ -1,0 +1,157 @@
+/* nutshell-G2 theme entry — composes Tailwind, even-toolkit tokens, and the
+   dark-mode override.
+
+   The toolkit's components emit Tailwind utility class names like
+   `bg-input-bg`, `text-text-dim`, `border-border`, `rounded-[6px]`, etc.
+   Two things have to be in place for those to resolve:
+
+   1. `@source` directives so Tailwind v4 scans the toolkit's compiled
+      JS for class strings to generate.
+   2. An `@theme inline` block mapping the CSS variables the toolkit
+      sets in `tokens-light.css` / `tokens-dark.css` onto Tailwind theme
+      keys (so `bg-surface` resolves to `var(--color-surface)`, swapping
+      light/dark cleanly via the [data-theme] attribute on :root).
+
+   The dark theme is mirrored under `[data-theme="dark"]` and inside a
+   `@media (prefers-color-scheme: dark)` block scoped to roots that
+   haven't explicitly opted into Light, so System + manual override
+   both work. */
+
+@import 'tailwindcss';
+
+@source '../node_modules/even-toolkit/dist';
+
+@import 'even-toolkit/web/theme-light.css';
+@import 'even-toolkit/web/typography.css';
+@import 'even-toolkit/web/utilities.css';
+
+/* Map the toolkit's runtime-swappable CSS vars onto Tailwind v4 theme
+   names. `inline` keeps the variable reference live (so swapping the
+   :root vars via [data-theme="dark"] also swaps the resolved utility
+   colors). The variable names mirror the toolkit's tokens-*.css. */
+@theme inline {
+	--color-text: var(--color-text);
+	--color-text-dim: var(--color-text-dim);
+	--color-text-muted: var(--color-text-muted);
+	--color-text-highlight: var(--color-text-highlight);
+
+	--color-bg: var(--color-bg);
+	--color-surface: var(--color-surface);
+	--color-surface-light: var(--color-surface-light);
+	--color-surface-lighter: var(--color-surface-lighter);
+
+	--color-border: var(--color-border);
+	--color-border-light: var(--color-border-light);
+
+	--color-accent: var(--color-accent);
+	--color-accent-alpha: var(--color-accent-alpha);
+	--color-accent-warning: var(--color-accent-warning);
+
+	--color-positive: var(--color-positive);
+	--color-positive-alpha: var(--color-positive-alpha);
+	--color-negative: var(--color-negative);
+	--color-negative-alpha: var(--color-negative-alpha);
+
+	--color-overlay: var(--color-overlay);
+	--color-input-bg: var(--color-input-bg);
+
+	--font-display: var(--font-display);
+	--font-body: var(--font-body);
+	--font-mono: var(--font-mono);
+}
+
+/* Dark theme overrides. The toolkit ships a separate tokens-dark.css
+   that uses :root { ... } directly — importing it would override the
+   light values globally. We re-declare the same values under a scoped
+   selector so the user can opt in via Settings → Appearance OR just
+   follow the system preference. Keep these in sync with
+   node_modules/even-toolkit/web/theme/tokens-dark.css. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) {
+		--color-text: #f0ebe3;
+		--color-text-dim: #8a7f72;
+		--color-text-muted: #5c5347;
+		--color-text-highlight: #ffffff;
+
+		--color-bg: #0c0a07;
+		--color-surface: #161310;
+		--color-surface-light: #201c17;
+		--color-surface-lighter: #2c2620;
+
+		--color-border: #28221a;
+		--color-border-light: #3a3228;
+
+		--color-accent: #ffffff;
+		--color-accent-alpha: rgba(255, 255, 255, 0.12);
+		--color-accent-warning: #fef991;
+
+		--color-positive: #26a69a;
+		--color-positive-alpha: rgba(38, 166, 154, 0.5);
+		--color-negative: #ef5350;
+		--color-negative-alpha: rgba(239, 83, 80, 0.15);
+
+		--color-overlay: rgba(0, 0, 0, 0.6);
+		--color-input-bg: rgba(255, 255, 255, 0.08);
+	}
+}
+
+:root[data-theme='dark'] {
+	--color-text: #f0ebe3;
+	--color-text-dim: #8a7f72;
+	--color-text-muted: #5c5347;
+	--color-text-highlight: #ffffff;
+
+	--color-bg: #0c0a07;
+	--color-surface: #161310;
+	--color-surface-light: #201c17;
+	--color-surface-lighter: #2c2620;
+
+	--color-border: #28221a;
+	--color-border-light: #3a3228;
+
+	--color-accent: #ffffff;
+	--color-accent-alpha: rgba(255, 255, 255, 0.12);
+	--color-accent-warning: #fef991;
+
+	--color-positive: #26a69a;
+	--color-positive-alpha: rgba(38, 166, 154, 0.5);
+	--color-negative: #ef5350;
+	--color-negative-alpha: rgba(239, 83, 80, 0.15);
+
+	--color-overlay: rgba(0, 0, 0, 0.6);
+	--color-input-bg: rgba(255, 255, 255, 0.08);
+}
+
+/* Page chrome. Components paint their own surfaces; this just covers
+   the body so an unstyled flash doesn't show the browser default. */
+html,
+body {
+	background: var(--color-bg);
+	color: var(--color-text);
+	font-family: var(--font-body, system-ui, sans-serif);
+	margin: 0;
+	min-height: 100vh;
+	-webkit-font-smoothing: antialiased;
+	/* Disable double-tap-to-zoom and pinch zoom in the webview — the
+	   on-glass UI is rendered server-side and zooming the phone webview
+	   breaks visual continuity. The viewport meta tag in index.html
+	   also blocks pinch via user-scalable=no. */
+	touch-action: manipulation;
+}
+
+#app {
+	min-height: 100vh;
+}
+
+/* Sharp on/off cursor blink for the typewriter loading hero. Tailwind's
+   `animate-pulse` fades opacity smoothly which reads as a glow; the
+   `steps(2,start)` keeps it discrete like a terminal caret. */
+@keyframes nutshell-blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+.animate-blink {
+	animation: nutshell-blink 1s steps(2, start) infinite;
+}

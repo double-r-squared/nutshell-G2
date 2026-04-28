@@ -1,24 +1,44 @@
+import questionFormPrompt from './prompts/question-form.txt?raw'
 import { getApiKey } from './client'
+import {
+	EmptyAudioError,
+	LlmSchemaError,
+	MissingApiKeyError,
+	OpenRouterHttpError,
+} from './errors'
+import { pushOpenRouterError } from '../state/openrouter-errors'
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 const ASK_MODEL = 'openai/gpt-4o-audio-preview'
+const TITLE_MODEL = 'openai/gpt-4o-mini'
 const SAMPLE_RATE = 16000
 const CHANNELS = 1
 const BITS_PER_SAMPLE = 16
+const TITLE_MAX_CHARS = 28
+// 16kHz × 16-bit × 1ch = 32000 B/s. 12 KB ≈ 375 ms — shorter than this is effectively silence.
+const MIN_PCM_BYTES = 12_000
 
 const SYSTEM_PROMPT =
 	"You answer the user's spoken question about the document below. " +
-	'Be concise: 2-4 short sentences, no preamble. ' +
-	"If the document doesn't contain the answer, say so plainly."
+	'Return a JSON object with two string fields and NOTHING ELSE: ' +
+	'"question" (the raw transcribed question, verbatim) and ' +
+	'"answer" (a concise reply, 2-4 short sentences, no preamble; ' +
+	"if the document doesn't contain the answer, say so plainly). " +
+	'No markdown fences, no extra keys.'
+
+interface AskResult {
+	question: string
+	answer: string
+}
 
 export async function askAboutDocument(
 	pcm: Uint8Array,
 	documentTitle: string,
 	documentText: string,
-): Promise<string> {
+): Promise<AskResult> {
 	const apiKey = getApiKey()
-	if (!apiKey) throw new Error('OpenRouter API key is not set')
-	if (!pcm || pcm.length === 0) throw new Error('No audio captured')
+	if (!apiKey) throw new MissingApiKeyError()
+	if (!pcm || pcm.length < MIN_PCM_BYTES) throw new EmptyAudioError()
 
 	const wav = pcmToWav(pcm, SAMPLE_RATE, CHANNELS, BITS_PER_SAMPLE)
 	const audioB64 = base64FromBytes(wav)
@@ -26,11 +46,14 @@ export async function askAboutDocument(
 	const userText =
 		`Document title: ${documentTitle}\n\n` +
 		`Document content:\n${documentText}\n\n` +
-		'The user just asked a spoken question about this document. Answer it.'
+		'The user just asked a spoken question about this document. ' +
+		'Transcribe the question into the "question" field verbatim and ' +
+		'reply in the "answer" field.'
 
 	const body = {
 		model: ASK_MODEL,
 		modalities: ['text'],
+		response_format: { type: 'json_object' as const },
 		messages: [
 			{ role: 'system', content: SYSTEM_PROMPT },
 			{
@@ -46,28 +69,123 @@ export async function askAboutDocument(
 		],
 	}
 
+	let res: Response
+	try {
+		res = await fetch(OPENROUTER_ENDPOINT, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${apiKey}`,
+				'Content-Type': 'application/json',
+				'HTTP-Referer': location.origin,
+				'X-Title': 'Nutshell',
+			},
+			body: JSON.stringify(body),
+		})
+	} catch (err) {
+		// Network failures (offline, TLS, DNS). Push to the visible log
+		// so ASK errors surface in the OpenRouter card alongside the
+		// summarization-path errors. Both paths share OpenRouter, so they
+		// share the diagnostic surface.
+		pushOpenRouterError(err)
+		throw err
+	}
+
+	if (!res.ok) {
+		const detail = await res.text().catch(() => '')
+		const httpErr = new OpenRouterHttpError(res.status, detail || res.statusText)
+		pushOpenRouterError(httpErr)
+		throw httpErr
+	}
+
+	const payload = await res.json()
+	const content: unknown = payload?.choices?.[0]?.message?.content
+	if (typeof content !== 'string') {
+		throw new LlmSchemaError('Ask response missing message content')
+	}
+	const parsed = parseJson(content)
+	const question =
+		typeof parsed?.question === 'string' ? parsed.question.trim() : ''
+	const answer =
+		typeof parsed?.answer === 'string' ? parsed.answer.trim() : ''
+	if (!answer) throw new LlmSchemaError('Ask response missing answer')
+	return { question, answer }
+}
+
+export async function rewriteQuestionTitle(
+	question: string,
+	answer: string,
+): Promise<string> {
+	const apiKey = getApiKey()
+	if (!apiKey) throw new MissingApiKeyError()
+	const cleanQ = question.trim()
+	if (!cleanQ) return 'Question'
+
+	const userText =
+		`Question (raw transcript): ${cleanQ}\n\n` +
+		(answer.trim() ? `Answer (for disambiguation only): ${answer.trim()}\n\n` : '') +
+		'Produce the JSON title object.'
+
+	const body = {
+		model: TITLE_MODEL,
+		response_format: { type: 'json_object' as const },
+		messages: [
+			{ role: 'system' as const, content: questionFormPrompt },
+			{ role: 'user' as const, content: userText },
+		],
+	}
+
 	const res = await fetch(OPENROUTER_ENDPOINT, {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${apiKey}`,
 			'Content-Type': 'application/json',
 			'HTTP-Referer': location.origin,
-			'X-Title': 'Universal Reader',
+			'X-Title': 'Nutshell',
 		},
 		body: JSON.stringify(body),
 	})
 
-	if (!res.ok) {
-		const detail = await res.text().catch(() => '')
-		throw new Error(`OpenRouter ${res.status}: ${detail || res.statusText}`)
-	}
+	if (!res.ok) return fallbackTitle(cleanQ)
 
-	const payload = await res.json()
+	const payload = await res.json().catch(() => null)
 	const content: unknown = payload?.choices?.[0]?.message?.content
-	if (typeof content !== 'string') {
-		throw new Error('OpenRouter response missing message content')
+	if (typeof content !== 'string') return fallbackTitle(cleanQ)
+	const parsed = parseJson(content)
+	const title =
+		typeof parsed?.title === 'string' ? parsed.title.trim() : ''
+	if (!title) return fallbackTitle(cleanQ)
+	return sanitizeTitle(title) || fallbackTitle(cleanQ)
+}
+
+function parseJson(raw: string): Record<string, unknown> | null {
+	const trimmed = raw.trim()
+	try {
+		const obj = JSON.parse(trimmed)
+		return obj && typeof obj === 'object' ? (obj as Record<string, unknown>) : null
+	} catch {}
+	const first = trimmed.indexOf('{')
+	const last = trimmed.lastIndexOf('}')
+	if (first >= 0 && last > first) {
+		try {
+			const obj = JSON.parse(trimmed.slice(first, last + 1))
+			return obj && typeof obj === 'object' ? (obj as Record<string, unknown>) : null
+		} catch {}
 	}
-	return content.trim()
+	return null
+}
+
+function sanitizeTitle(raw: string): string {
+	const ascii = raw.replace(/[^\x20-\x7E]/g, '').replace(/[?`]/g, '').trim()
+	if (!ascii) return ''
+	return ascii.length > TITLE_MAX_CHARS
+		? ascii.slice(0, TITLE_MAX_CHARS).trim()
+		: ascii
+}
+
+function fallbackTitle(question: string): string {
+	const cleaned = sanitizeTitle(question)
+	if (!cleaned) return 'Question'
+	return cleaned
 }
 
 export function concatPcm(chunks: Uint8Array[]): Uint8Array {
