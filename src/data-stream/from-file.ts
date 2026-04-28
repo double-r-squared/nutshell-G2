@@ -55,12 +55,43 @@ export async function ingestFile(
         ],
       },
     ]
-    plugins = [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }]
   }
 
-  const item = await generateItem({ mode, messages, plugins, options })
+  // PDF parse fallback: OpenRouter's `pdf-text` engine extracts only
+  // the text layer, so scanned / image-only PDFs (lecture scans, photo-
+  // captured pages) fail with a 400 "Failed to parse" error. Retry once
+  // with the OCR engine before giving up. OCR costs ~10x more but is
+  // the right answer for those PDFs; users without OCR-needing PDFs
+  // never hit this path.
+  let item: Item
+  if (kind === 'pdf') {
+    try {
+      item = await generateItem({
+        mode,
+        messages,
+        plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }],
+        options,
+      })
+    } catch (err) {
+      if (!isPdfParseFailure(err)) throw err
+      options?.onStatus?.('PDF text extraction failed — retrying with OCR…')
+      item = await generateItem({
+        mode,
+        messages,
+        plugins: [{ id: 'file-parser', pdf: { engine: 'mistral-ocr' } }],
+        options,
+      })
+    }
+  } else {
+    item = await generateItem({ mode, messages, plugins, options })
+  }
   addItem(item)
   return item
+}
+
+function isPdfParseFailure(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  return /failed to parse/i.test(err.message)
 }
 
 function detectKind(file: File, name: string): Kind | null {
