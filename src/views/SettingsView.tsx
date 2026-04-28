@@ -35,12 +35,14 @@ import { YellowButton } from '../components/YellowButton'
 import { useAppCtx } from '../state/AppContext'
 import { useAppBump } from '../state/store'
 import {
+	fetchModelPricing,
 	fetchOpenRouterUsage,
 	getApiKey,
 	getOpenRouterModel,
 	isOpenRouterModelDefault,
 	setApiKey,
 	setOpenRouterModel,
+	type ModelRate,
 	type UsageSummary,
 } from '../client/client'
 import {
@@ -179,6 +181,7 @@ function OpenRouterCard() {
 	const [usage, setUsage] = useState<UsageSummary | null>(null)
 	const [usageError, setUsageError] = useState<string | null>(null)
 	const [usageLoading, setUsageLoading] = useState(false)
+	const [rate, setRate] = useState<ModelRate | null>(null)
 	const [pickerOpen, setPickerOpen] = useState(false)
 	const [copied, setCopied] = useState(false)
 	const errors = useOpenRouterErrors()
@@ -205,6 +208,28 @@ function OpenRouterCard() {
 	useEffect(() => {
 		void refreshUsage(savedKey)
 	}, [savedKey, refreshUsage])
+
+	// Pull pricing from the OpenRouter catalog whenever the saved key or
+	// selected model changes. Catalog fetch is heavy (~300 entries) but
+	// the browser caches it; this card's just a read.
+	useEffect(() => {
+		let cancelled = false
+		if (!savedKey || !model) {
+			setRate(null)
+			return
+		}
+		void (async () => {
+			try {
+				const r = await fetchModelPricing(savedKey, model)
+				if (!cancelled) setRate(r)
+			} catch {
+				if (!cancelled) setRate(null)
+			}
+		})()
+		return () => {
+			cancelled = true
+		}
+	}, [savedKey, model])
 
 	// Re-sync from persistence on mount. The useState lazy initializer
 	// runs once when the component first renders — if the OpenRouterCard
@@ -339,6 +364,14 @@ function OpenRouterCard() {
 							}
 						/>
 						<DetailRow
+							label="Rate"
+							value={
+								<span className="text-[13px] text-text truncate font-mono">
+									{rate ? formatRate(rate) : '—'}
+								</span>
+							}
+						/>
+						<DetailRow
 							label="Model"
 							value={
 								<div className="flex items-center gap-2 min-w-0">
@@ -460,6 +493,15 @@ function formatUsage(u: UsageSummary): string {
 	const usd = (n: number) => `$${n.toFixed(2)}`
 	if (total != null) return `${usd(usage)} of ${usd(total)}`
 	return usd(usage)
+}
+
+function formatRate(r: ModelRate): string {
+	if (r.promptPerToken === 0 && r.completionPerToken === 0) return 'Free'
+	// OpenRouter prices in dollars per token; convert to $/1M tokens for
+	// readability. Two decimals is the common rate display granularity
+	// (matches OpenRouter's own UI).
+	const perMillion = (n: number) => `$${(n * 1_000_000).toFixed(2)}`
+	return `${perMillion(r.promptPerToken)}/M in · ${perMillion(r.completionPerToken)}/M out`
 }
 
 // ── Nutshell server (collapsible) ────────────────────────────────────────────

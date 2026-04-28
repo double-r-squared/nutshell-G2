@@ -118,6 +118,29 @@ export async function fetchOpenRouterModels(apiKey: string): Promise<OpenRouterM
   return body.data ?? []
 }
 
+export interface ModelRate {
+  /** USD per token for prompt (input) tokens. */
+  promptPerToken: number
+  /** USD per token for completion (output) tokens. */
+  completionPerToken: number
+}
+
+// Look up the saved model's pricing in the catalog. Returns null when
+// the catalog call fails or the model isn't found (deleted? renamed?).
+// Re-uses /models rather than introducing a per-model endpoint — the
+// catalog is cacheable by the browser and the picker dialog already
+// hits it.
+export async function fetchModelPricing(apiKey: string, modelId: string): Promise<ModelRate | null> {
+  if (!apiKey || !modelId) return null
+  const models = await fetchOpenRouterModels(apiKey)
+  const entry = models.find((m) => m.id === modelId)
+  if (!entry?.pricing) return null
+  const prompt = Number.parseFloat(entry.pricing.prompt ?? '')
+  const completion = Number.parseFloat(entry.pricing.completion ?? '')
+  if (!Number.isFinite(prompt) || !Number.isFinite(completion)) return null
+  return { promptPerToken: prompt, completionPerToken: completion }
+}
+
 export interface GenerateItemOptions {
   /** Caller is notified which provider the call actually went to, as soon
    *  as the routing decision is made (pre-call). Used to drive the glasses
