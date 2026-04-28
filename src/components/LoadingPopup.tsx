@@ -88,6 +88,7 @@ export function LoadingPopup() {
 		status.source !== 'phone'
 
 	const dismissable = status.kind === 'error' || status.kind === 'warning'
+	const barLabel = trimLabel(deriveLabel(status))
 
 	const onBackdropClick = () => {
 		if (dismissable) setIngestStatus({ kind: 'idle' })
@@ -109,14 +110,27 @@ export function LoadingPopup() {
 		>
 			<div
 				onClick={(e) => e.stopPropagation()}
-				className={`relative w-full max-w-[320px] rounded-[12px] bg-surface shadow-xl overflow-hidden ${status.kind === 'error' ? 'animate-pulse-once-negative' : ''}`}
+				className="relative w-full max-w-[320px] rounded-[12px] bg-surface shadow-xl overflow-hidden"
 			>
 				{showExtensionBar && (
 					<div
-						className="px-4 py-1.5 text-[12px] font-medium tracking-[-0.12px]"
+						className="flex items-center justify-between gap-2 px-4 py-2 text-[12px] font-medium tracking-[-0.12px]"
 						style={{ background: '#FEF991', color: '#1a1a1a' }}
 					>
-						extension
+						<span className="truncate">
+							extension{barLabel ? ` - ${barLabel}` : ''}
+						</span>
+						{dismissable && (
+							<button
+								type="button"
+								onClick={() => setIngestStatus({ kind: 'idle' })}
+								aria-label="Dismiss"
+								className="size-5 inline-flex shrink-0 items-center justify-center rounded-[4px] hover:bg-black/10 transition-colors"
+								style={{ color: '#1a1a1a' }}
+							>
+								<IcEditCross width={12} height={12} />
+							</button>
+						)}
 					</div>
 				)}
 
@@ -130,6 +144,7 @@ export function LoadingPopup() {
 							onDismiss={() => setIngestStatus({ kind: 'idle' })}
 							onShowDetail={status.detail ? () => setDetailOpen(true) : undefined}
 							tone="warning"
+							showDismiss={!showExtensionBar}
 						/>
 					)}
 					{status.kind === 'error' && (
@@ -139,6 +154,7 @@ export function LoadingPopup() {
 							onDismiss={() => setIngestStatus({ kind: 'idle' })}
 							onShowDetail={status.detail ? () => setDetailOpen(true) : undefined}
 							tone="error"
+							showDismiss={!showExtensionBar}
 						/>
 					)}
 				</div>
@@ -153,6 +169,27 @@ export function LoadingPopup() {
 			)}
 		</div>
 	)
+}
+
+function deriveLabel(status: ReturnType<typeof useIngestStatus>): string {
+	switch (status.kind) {
+		case 'loading':
+			return status.label ?? ''
+		case 'success':
+			return status.title
+		case 'warning':
+			return status.title
+		case 'error':
+			return status.message
+		default:
+			return ''
+	}
+}
+
+function trimLabel(label: string, max = 30): string {
+	const cleaned = label.trim()
+	if (cleaned.length <= max) return cleaned
+	return `${cleaned.slice(0, max - 1)}…`
 }
 
 function LoadingBody() {
@@ -186,47 +223,48 @@ function ErrorBody({
 	onDismiss,
 	onShowDetail,
 	tone,
+	showDismiss,
 }: {
 	message: string
 	onSeeSettings: () => void
 	onDismiss: () => void
 	onShowDetail?: () => void
 	tone: 'error' | 'warning'
+	showDismiss: boolean
 }) {
 	const iconClass = tone === 'warning' ? 'text-accent-warning' : 'text-negative'
+	const textClass = tone === 'warning' ? 'text-text' : 'text-negative'
 	return (
 		<>
 			<IcStatusAlert width={56} height={56} className={iconClass} />
-			<div className="flex flex-col items-center gap-2 w-full">
-				<div className={`text-[15px] tracking-[-0.15px] text-center break-words ${tone === 'warning' ? 'text-text' : 'text-negative'}`}>
-					{message}
-				</div>
-				<button
-					type="button"
-					onClick={onSeeSettings}
-					className="inline-flex items-center gap-1.5 text-[12px] tracking-[-0.12px] text-text-dim hover:text-text transition-colors"
-				>
-					<IcGuideSearch width={12} height={12} />
-					<span>see settings for more detail</span>
-				</button>
-				{onShowDetail && (
-					<button
-						type="button"
-						onClick={onShowDetail}
-						className="text-[12px] tracking-[-0.12px] text-text-dim hover:text-text transition-colors underline"
-					>
-						show raw output
-					</button>
-				)}
-			</div>
 			<button
 				type="button"
-				onClick={onDismiss}
-				aria-label="Dismiss"
-				className="absolute top-2 right-2 size-7 inline-flex items-center justify-center rounded-[6px] text-text-dim hover:text-text hover:bg-surface-light transition-colors"
+				onClick={onSeeSettings}
+				className={`inline-flex items-start gap-2 text-[15px] tracking-[-0.15px] text-center break-words hover:opacity-80 transition-opacity ${textClass}`}
+				aria-label="Open settings to see error detail"
 			>
-				<IcEditCross width={14} height={14} />
+				<span>{message}</span>
+				<IcGuideSearch width={14} height={14} className="shrink-0 mt-1 opacity-70" />
 			</button>
+			{onShowDetail && (
+				<button
+					type="button"
+					onClick={onShowDetail}
+					className="text-[12px] tracking-[-0.12px] text-text-dim hover:text-text transition-colors underline"
+				>
+					show raw output
+				</button>
+			)}
+			{showDismiss && (
+				<button
+					type="button"
+					onClick={onDismiss}
+					aria-label="Dismiss"
+					className="absolute top-2 right-2 size-7 inline-flex items-center justify-center rounded-[6px] text-text-dim hover:text-text hover:bg-surface-light transition-colors"
+				>
+					<IcEditCross width={14} height={14} />
+				</button>
+			)}
 		</>
 	)
 }
