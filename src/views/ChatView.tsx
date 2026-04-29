@@ -32,6 +32,7 @@ import {
 	reorderSessions,
 	useSessions,
 } from '../state/sessions'
+import { useChatKeys } from '../client/chat-ws'
 
 // Top-level Chat view. Internal navigation is one level deep:
 //
@@ -221,6 +222,12 @@ function ChatDetailPane({
 	const dragStartY = useRef<number | null>(null)
 	const dragStartHeight = useRef<number>(INPUT_DEFAULT_HEIGHT)
 
+	// /chat/keys WS — phone sends each keystroke, server echoes back.
+	// `displayed` is the latest server-confirmed text; `connected`
+	// drives a small inline indicator so the user can see whether the
+	// echo loop is live.
+	const { connected, displayed, send } = useChatKeys(sessionId)
+
 	useEffect(() => {
 		// If turns are added while we're viewing, follow the most recent.
 		if (!session) return
@@ -385,7 +392,11 @@ function ChatDetailPane({
 			>
 				<textarea
 					value={draftText}
-					onChange={(e) => setDraftText(e.target.value)}
+					onChange={(e) => {
+						const text = e.target.value
+						setDraftText(text)
+						send(text)
+					}}
 					onKeyDown={(e) => {
 						if (e.key === 'Enter' && !e.shiftKey) {
 							e.preventDefault()
@@ -395,9 +406,21 @@ function ChatDetailPane({
 					placeholder="Type your message…"
 					className="flex-1 min-h-0 resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
 				/>
-				<div className="text-[11px] text-text-dim text-right">
-					Enter to commit · Shift-Enter for newline · v1 just stores the
-					prompt
+				<div className="flex items-center justify-between gap-2 text-[11px] text-text-dim">
+					<div className="flex items-center gap-1.5 truncate min-w-0">
+						<span
+							className={`inline-block size-1.5 rounded-full shrink-0 ${connected ? 'bg-positive animate-pulse-dot' : 'bg-text-muted'}`}
+							aria-hidden
+						/>
+						<span className="truncate">
+							{connected
+								? displayed
+									? `echo: ${displayed}`
+									: 'echo: (waiting)'
+								: 'WS disconnected'}
+						</span>
+					</div>
+					<span className="shrink-0">Enter to commit</span>
 				</div>
 			</div>
 		</div>
