@@ -36,6 +36,7 @@ const PERSISTED_KEYS = [
 	'nutshell:layout:topic-split',
 	'nutshell:layout:preview-chars',
 	'nutshell:layout:topic-chars',
+	'nutshell:layout:chat-input-height',
 	'nutshell:sessions:items',
 	'nutshell:tab',
 ] as const

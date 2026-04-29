@@ -31,11 +31,17 @@ const INDENT_KEY = 'nutshell:layout:indent-mode'
 const SPLIT_KEY = 'nutshell:layout:topic-split'
 const CHARS_KEY = 'nutshell:layout:preview-chars'
 const TOPIC_CHARS_KEY = 'nutshell:layout:topic-chars'
+const CHAT_INPUT_HEIGHT_KEY = 'nutshell:layout:chat-input-height'
 
 export const INDENT_DEFAULT: IndentMode = 'auto'
 export const SPLIT_DEFAULT = 144
 export const CHARS_DEFAULT = 260
 export const TOPIC_CHARS_DEFAULT = 10
+// Chat screen — bottom input region height in px. Glasses screen is
+// 288 px tall; default of 96 leaves ~190 px above for the prompt
+// history. Range 56..200 keeps the history pane usable at the small
+// end and the input pane usable at the large end.
+export const CHAT_INPUT_HEIGHT_DEFAULT = 96
 
 export const SPLIT_MIN = 60
 export const SPLIT_MAX = 240
@@ -43,6 +49,8 @@ export const CHARS_MIN = 60
 export const CHARS_MAX = 400
 export const TOPIC_CHARS_MIN = 4
 export const TOPIC_CHARS_MAX = 24
+export const CHAT_INPUT_HEIGHT_MIN = 56
+export const CHAT_INPUT_HEIGHT_MAX = 200
 
 function clamp(n: number, min: number, max: number): number {
 	return Math.min(Math.max(n, min), max)
@@ -78,6 +86,22 @@ export function getPreviewChars(): number {
 
 export function setPreviewChars(value: number): void {
 	setItem(CHARS_KEY, String(clamp(Math.floor(value), CHARS_MIN, CHARS_MAX)))
+}
+
+export function getChatInputHeight(): number {
+	return readInt(
+		CHAT_INPUT_HEIGHT_KEY,
+		CHAT_INPUT_HEIGHT_DEFAULT,
+		CHAT_INPUT_HEIGHT_MIN,
+		CHAT_INPUT_HEIGHT_MAX,
+	)
+}
+
+export function setChatInputHeight(value: number): void {
+	setItem(
+		CHAT_INPUT_HEIGHT_KEY,
+		String(clamp(Math.floor(value), CHAT_INPUT_HEIGHT_MIN, CHAT_INPUT_HEIGHT_MAX)),
+	)
 }
 
 // Per-row character cap for the overview chapter nav. User-tunable via

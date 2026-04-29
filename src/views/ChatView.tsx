@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
 	Button,
 	Card,
@@ -9,6 +9,7 @@ import {
 	IcEditNew,
 	IcEditTrash,
 } from 'even-toolkit/web/icons/svg-icons'
+import { useAppCtx } from '../state/AppContext'
 import {
 	DndContext,
 	PointerSensor,
@@ -36,18 +37,12 @@ import { useChatKeys } from '../client/chat-ws'
 
 // Top-level Chat view. Internal navigation is one level deep:
 //
-//   sessions list  <->  chat detail
+//   sessions list  <->  chat detail (typing surface on phone)
 //
-// Sessions list mirrors NotesView's feed (drag-to-reorder, Card per
-// row, X to delete). Detail reuses long-form-view's shape: topic list
-// on the left (one row per turn, newest at top, default selection =
-// most recent), expanded turn on the right, an input panel pinned to
-// the bottom whose TOP edge is draggable to grow / shrink the input
-// area at the expense of the panes above.
-
-const INPUT_DEFAULT_HEIGHT = 96
-const INPUT_MIN_HEIGHT = 56
-const INPUT_MAX_HEIGHT = 320
+// All chat *display* lives on the glasses — title + prompt history
+// + a live input region driven by the WS keystroke echo. The phone's
+// chat detail screen exists only to capture typing: a textarea,
+// commit + back affordances, plus a small status row.
 
 type Pane = { kind: 'list' } | { kind: 'detail'; sessionId: string }
 
@@ -211,57 +206,29 @@ function ChatDetailPane({
 	sessionId: string
 	onBack: () => void
 }) {
+	const { glassesApp } = useAppCtx()
 	const sessions = useSessions()
 	const session = sessions.find((s) => s.id === sessionId)
-	const [activeTurnIdx, setActiveTurnIdx] = useState<number>(() => {
-		const len = session?.turns.length ?? 0
-		return len === 0 ? -1 : len - 1
-	})
-	const [inputHeight, setInputHeight] = useState(INPUT_DEFAULT_HEIGHT)
 	const [draftText, setDraftText] = useState('')
-	const dragStartY = useRef<number | null>(null)
-	const dragStartHeight = useRef<number>(INPUT_DEFAULT_HEIGHT)
-
-	// /chat/keys WS — phone sends each keystroke, server echoes back.
-	// `displayed` is the latest server-confirmed text; `connected`
-	// drives a small inline indicator so the user can see whether the
-	// echo loop is live.
 	const { connected, displayed, send } = useChatKeys(sessionId)
 
+	// Hand the glasses the chat screen on mount + re-seed when turns
+	// change (so a fresh commit shows up in the on-glass history pane).
 	useEffect(() => {
-		// If turns are added while we're viewing, follow the most recent.
 		if (!session) return
-		if (activeTurnIdx === session.turns.length - 2) {
-			setActiveTurnIdx(session.turns.length - 1)
-		}
-	}, [session, activeTurnIdx])
+		const prompts = session.turns.map((t) => t.prompt).filter(Boolean)
+		void glassesApp.enterChat({ title: session.title, historyPrompts: prompts })
+		// Run once per (sessionId, turn-count). No cleanup — glasses
+		// stay on the chat screen if the user navigates away on the
+		// phone; tapping the input region on the glasses exits.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [sessionId, session?.turns.length])
 
-	const onDragStart = useCallback(
-		(e: React.PointerEvent<HTMLDivElement>) => {
-			dragStartY.current = e.clientY
-			dragStartHeight.current = inputHeight
-			e.currentTarget.setPointerCapture(e.pointerId)
-		},
-		[inputHeight],
-	)
-
-	const onDragMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-		if (dragStartY.current == null) return
-		// Dragging up GROWS the panel (negative deltaY → larger height).
-		const delta = dragStartY.current - e.clientY
-		const next = Math.min(
-			INPUT_MAX_HEIGHT,
-			Math.max(INPUT_MIN_HEIGHT, dragStartHeight.current + delta),
-		)
-		setInputHeight(next)
-	}, [])
-
-	const onDragEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-		dragStartY.current = null
-		try {
-			e.currentTarget.releasePointerCapture(e.pointerId)
-		} catch {}
-	}, [])
+	// Forward each new echo onto the glasses input region.
+	useEffect(() => {
+		if (!connected) return
+		void glassesApp.updateChatInput(displayed)
+	}, [connected, displayed, glassesApp])
 
 	const onCommit = useCallback(() => {
 		const text = draftText.trim()
@@ -273,7 +240,8 @@ function ChatDetailPane({
 			createdAt: Date.now(),
 		})
 		setDraftText('')
-	}, [draftText, session])
+		send('')
+	}, [draftText, session, send])
 
 	if (!session) {
 		return (
@@ -288,8 +256,6 @@ function ChatDetailPane({
 			</div>
 		)
 	}
-
-	const activeTurn = activeTurnIdx >= 0 ? session.turns[activeTurnIdx] : null
 
 	return (
 		<div className="flex flex-col h-full">
@@ -307,89 +273,13 @@ function ChatDetailPane({
 				</span>
 			</div>
 
-			<div
-				className="flex flex-1 min-h-0"
-				style={{ height: `calc(100% - ${inputHeight}px - 48px)` }}
-			>
-				<div className="w-1/3 min-w-[120px] border-r border-border overflow-y-auto p-2">
-					{session.turns.length === 0 ? (
-						<div className="text-[13px] text-text-dim p-2">
-							No turns yet. Type below to start.
-						</div>
-					) : (
-						<div className="flex flex-col gap-1">
-							{session.turns.map((t, i) => (
-								<button
-									key={t.id}
-									type="button"
-									onClick={() => setActiveTurnIdx(i)}
-									className={`text-left px-2 py-1.5 rounded-[6px] text-[13px] tracking-[-0.13px] truncate transition-colors ${
-										i === activeTurnIdx
-											? 'bg-surface-light text-text'
-											: 'text-text-dim hover:bg-surface-light hover:text-text'
-									}`}
-								>
-									{t.prompt || '(empty prompt)'}
-								</button>
-							))}
-						</div>
-					)}
-				</div>
-
-				<div className="flex-1 overflow-y-auto p-3">
-					{activeTurn ? (
-						<div className="flex flex-col gap-3">
-							<div>
-								<div className="text-[12px] text-text-dim uppercase tracking-wider mb-1">
-									You
-								</div>
-								<div className="text-[15px] text-text break-words whitespace-pre-wrap">
-									{activeTurn.prompt}
-								</div>
-							</div>
-							{activeTurn.reply ? (
-								<div>
-									<div className="text-[12px] text-text-dim uppercase tracking-wider mb-1">
-										Assistant
-									</div>
-									<div className="text-[15px] text-text break-words whitespace-pre-wrap">
-										{activeTurn.reply}
-									</div>
-								</div>
-							) : (
-								<div className="text-[13px] text-text-dim italic">
-									Reply pipeline lands in v2 — for now this turn shows just the
-									prompt that was committed.
-								</div>
-							)}
-						</div>
-					) : (
-						<div className="text-[13px] text-text-dim italic">
-							Pick a turn on the left to see it expanded here, or type a new
-							prompt below to start.
-						</div>
-					)}
-				</div>
+			<div className="px-4 py-3 text-[13px] text-text-dim border-b border-border">
+				The chat is rendered on the glasses. The phone is the typing
+				surface — what you type echoes onto the glasses input region in
+				real time. Tap the input region on the glasses to exit chat.
 			</div>
 
-			{/* Draggable top edge — only the top moves. Sides + bottom are
-			    anchored to the bottom of the view. */}
-			<div
-				role="separator"
-				aria-orientation="horizontal"
-				aria-label="Resize input panel"
-				onPointerDown={onDragStart}
-				onPointerMove={onDragMove}
-				onPointerUp={onDragEnd}
-				onPointerCancel={onDragEnd}
-				className="h-1.5 bg-border-light hover:bg-accent cursor-ns-resize transition-colors shrink-0"
-				style={{ touchAction: 'none' }}
-			/>
-
-			<div
-				className="flex flex-col gap-2 p-3 bg-surface border-t border-border shrink-0"
-				style={{ height: inputHeight }}
-			>
+			<div className="flex-1 min-h-0 p-3">
 				<textarea
 					value={draftText}
 					onChange={(e) => {
@@ -404,24 +294,25 @@ function ChatDetailPane({
 						}
 					}}
 					placeholder="Type your message…"
-					className="flex-1 min-h-0 resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
+					className="w-full h-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
 				/>
-				<div className="flex items-center justify-between gap-2 text-[11px] text-text-dim">
-					<div className="flex items-center gap-1.5 truncate min-w-0">
-						<span
-							className={`inline-block size-1.5 rounded-full shrink-0 ${connected ? 'bg-positive animate-pulse-dot' : 'bg-text-muted'}`}
-							aria-hidden
-						/>
-						<span className="truncate">
-							{connected
-								? displayed
-									? `echo: ${displayed}`
-									: 'echo: (waiting)'
-								: 'WS disconnected'}
-						</span>
-					</div>
-					<span className="shrink-0">Enter to commit</span>
+			</div>
+
+			<div className="flex items-center justify-between gap-2 px-4 py-2 border-t border-border text-[11px] text-text-dim">
+				<div className="flex items-center gap-1.5 truncate min-w-0">
+					<span
+						className={`inline-block size-1.5 rounded-full shrink-0 ${connected ? 'bg-positive animate-pulse-dot' : 'bg-text-muted'}`}
+						aria-hidden
+					/>
+					<span className="truncate">
+						{connected
+							? displayed
+								? `echo: ${displayed}`
+								: 'echo: (waiting)'
+							: 'WS disconnected'}
+					</span>
 				</div>
+				<span className="shrink-0">Enter to commit</span>
 			</div>
 		</div>
 	)

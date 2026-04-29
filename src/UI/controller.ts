@@ -47,7 +47,11 @@ import {
 	BLANK_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
+	CHAT_HISTORY_ID,
+	CHAT_INPUT_ID,
+	CHAT_TITLE_ID,
 	H,
+	HOME_TITLE_H,
 	ITEM_NAME_MAX,
 	OVW_NAV_ID,
 	OVW_PREVIEW_ID,
@@ -55,7 +59,7 @@ import {
 	STARTUP_READING_BYTES,
 	W,
 } from './constants'
-import { getPreviewChars } from '../client/glasses-layout'
+import { getChatInputHeight, getPreviewChars } from '../client/glasses-layout'
 import { busyIndicator, glyphFor, type BusyProvider, type BusyState } from './busy-indicator'
 import { homeList, homeListLabels, homeTitle } from './recent-view'
 import {
@@ -99,6 +103,7 @@ export type Screen =
 	| 'mode-menu'
 	| 'remote-list'
 	| 'doc-home'
+	| 'chat'
 
 type AskPhase = 'recording' | 'thinking' | 'answer' | 'error'
 
@@ -134,6 +139,12 @@ export interface AppState {
 	// pushBlank to render the corner battery readout. Undefined when the
 	// SDK hasn't reported one yet.
 	batteryLevel?: number
+	// Chat tab — phone-side echoes from the /chat/keys WS feed into
+	// these so the glasses can render a prompt-history pane + a live
+	// input region without owning a WS connection of its own.
+	chatTitle?: string
+	chatHistoryPrompts?: string[]
+	chatDisplayedInput?: string
 	onChange?: () => void
 }
 
@@ -154,6 +165,7 @@ export class GlassesApp {
 		| 'remote-list'
 		| 'doc-home'
 		| 'blank'
+		| 'chat'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -229,6 +241,7 @@ export class GlassesApp {
 		else if (this.state.screen === 'mode-menu') await this.pushModeMenu()
 		else if (this.state.screen === 'remote-list') await this.pushRemoteList()
 		else if (this.state.screen === 'doc-home') await this.pushDocHome()
+		else if (this.state.screen === 'chat') await this.pushChat()
 		else await this.pushReading()
 		this.notify()
 	}
@@ -362,6 +375,143 @@ export class GlassesApp {
 		if (this.blankTickHandle != null) {
 			clearInterval(this.blankTickHandle)
 			this.blankTickHandle = null
+		}
+	}
+
+	// ── Chat screen ────────────────────────────────────────────────────────────
+	//
+	// Three regions stacked vertically:
+	//   title    (HOME_TITLE_H) — chat session title
+	//   history  (flex)         — committed prompts from this session,
+	//                             newest at the bottom, scrollable
+	//   input    (chat-input-height setting) — live keystroke echo from
+	//                             the phone's WS feed, bordered so it
+	//                             reads as the active input area
+	//
+	// Doesn't own the WS — phone-side `useChatKeys` does the I/O and
+	// forwards the echoed text into this screen via updateChatInput().
+
+	private async pushChat() {
+		if (this.rendering) return false
+		this.rendering = true
+		const inputHeight = getChatInputHeight()
+		const historyTop = HOME_TITLE_H
+		const historyHeight = H - HOME_TITLE_H - inputHeight
+		const inputTop = H - inputHeight
+		const title = sanitize(this.state.chatTitle ?? 'Chat')
+		const historyText = formatChatHistory(this.state.chatHistoryPrompts ?? [])
+		const inputText = this.state.chatDisplayedInput ?? ''
+		const titleC = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: 0,
+			width: W,
+			height: HOME_TITLE_H,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 6,
+			containerID: CHAT_TITLE_ID,
+			containerName: 'chat-title',
+			isEventCapture: 0,
+			content: title,
+		})
+		const history = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: historyTop,
+			width: W,
+			height: Math.max(40, historyHeight),
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 6,
+			containerID: CHAT_HISTORY_ID,
+			containerName: 'chat-history',
+			isEventCapture: 0,
+			content: historyText || '(no committed prompts yet — type below)',
+		})
+		const input = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: inputTop,
+			width: W,
+			height: inputHeight,
+			borderWidth: 1,
+			borderColor: 8,
+			borderRadius: 8,
+			paddingLength: 6,
+			containerID: CHAT_INPUT_ID,
+			containerName: 'chat',
+			isEventCapture: 1,
+			content: inputText || ' ',
+		})
+		try {
+			const ok = await this.renderPage('chat', {
+				containerTotalNum: 3,
+				textObject: [titleC, history, input],
+			})
+			if (!ok) return false
+			this.state.screen = 'chat'
+			this.activeContainerName = 'chat'
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	// Phone-side controller flips the glasses to the chat screen and
+	// seeds the title + history. The phone's useChatKeys hook then
+	// streams keystroke echoes via updateChatInput() and full session
+	// snapshots (after a commit) via setChatHistory().
+	async enterChat(opts: {
+		title: string
+		historyPrompts: string[]
+	}): Promise<void> {
+		this.state.chatTitle = opts.title
+		this.state.chatHistoryPrompts = opts.historyPrompts
+		this.state.chatDisplayedInput = ''
+		await this.pushChat()
+		this.notify()
+	}
+
+	// Live update of the input region's text. Avoids re-pushing the
+	// whole screen — only the input container's content changes.
+	async updateChatInput(text: string): Promise<void> {
+		if (this.state.screen !== 'chat') return
+		this.state.chatDisplayedInput = text
+		const content = text || ' '
+		try {
+			await this.bridge.textContainerUpgrade(
+				new TextContainerUpgrade({
+					containerID: CHAT_INPUT_ID,
+					containerName: 'chat',
+					contentOffset: 0,
+					contentLength: content.length,
+					content,
+				}),
+			)
+		} catch (err) {
+			console.warn(`[chat] input upgrade failed: ${err instanceof Error ? err.message : err}`)
+		}
+	}
+
+	// Re-seed the history pane (after a commit). Cheap full re-push
+	// — committing happens at human pace, not 60 fps.
+	async setChatHistory(prompts: string[]): Promise<void> {
+		this.state.chatHistoryPrompts = prompts
+		if (this.state.screen === 'chat') {
+			await this.pushChat()
+			this.notify()
+		}
+	}
+
+	// Glasses tap on the input region exits chat back to home. v1
+	// vocabulary is intentionally minimal — typing happens on the
+	// phone, glasses just display.
+	private handleChatInput(et: OsEventTypeList) {
+		if (et === OsEventTypeList.CLICK_EVENT || et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			this.state.chatTitle = undefined
+			this.state.chatHistoryPrompts = undefined
+			this.state.chatDisplayedInput = undefined
+			void this.pushHome(true).then(() => this.notify())
 		}
 	}
 
@@ -1523,6 +1673,10 @@ export class GlassesApp {
 			this.handleQaDetailInput(et)
 			return
 		}
+		if (this.state.screen === 'chat') {
+			this.handleChatInput(et)
+			return
+		}
 		if (this.state.screen !== 'reading') return
 		if (
 			containerName &&
@@ -1705,6 +1859,20 @@ export class GlassesApp {
 // the proportional font so exact column alignment isn't possible —
 // 28 spaces of separation lands the battery near the right edge at
 // the default container width without clipping.
+// Render the committed prompt history as a stack of bullet rows,
+// newest at the bottom so the user's eye lands near the live input
+// region. Each prompt is truncated to a comfortable line width — the
+// glasses font is proportional, 60 chars is roughly the width of the
+// screen at default settings.
+function formatChatHistory(prompts: string[]): string {
+	if (prompts.length === 0) return ''
+	const cleaned = prompts.map((p) => sanitize(p).replace(/\s+/g, ' ').trim())
+	return cleaned
+		.slice(-8)
+		.map((p) => `• ${trunc(p, 60)}`)
+		.join('\n')
+}
+
 function formatBlankStatus(batteryLevel: number | undefined): string {
 	const time = new Date().toLocaleTimeString([], {
 		hour: '2-digit',
