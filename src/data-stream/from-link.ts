@@ -35,7 +35,21 @@ export async function ingestLink(
 
 	const readerUrl = `https://r.jina.ai/${parsed.toString()}`
 	const jinaStart = performance.now()
-	const res = await fetch(readerUrl, { headers: { Accept: 'text/plain' } })
+	let res: Response
+	try {
+		res = await fetch(readerUrl, { headers: { Accept: 'text/plain' } })
+	} catch (err) {
+		// Browser-level fetch failure (no DNS, mixed-content, sandbox
+		// denial, network down). Wrap into a JinaError so the failing
+		// URL surfaces in the Recent errors detail. status=0 marks
+		// "no HTTP response was ever received."
+		throw new JinaError({
+			url: parsed.toString(),
+			status: 0,
+			statusText: 'fetch failed',
+			body: err instanceof Error ? err.message : String(err),
+		})
+	}
 	const jinaMs = Math.round(performance.now() - jinaStart)
 	if (!res.ok) {
 		// Capture the response body (truncated) so the magnifier popup can show

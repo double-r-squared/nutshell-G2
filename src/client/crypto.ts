@@ -68,12 +68,24 @@ export async function encryptedFetch(
 	options: { signal?: AbortSignal } = {},
 ): Promise<{ status: number; plaintext: string }> {
 	const envelope = await encrypt(JSON.stringify(payload), apiKey)
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(envelope),
-		signal: options.signal,
-	})
+	let res: Response
+	try {
+		res = await fetch(url, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(envelope),
+			signal: options.signal,
+		})
+	} catch (err) {
+		// Browser-level network failure: DNS, mixed-content block, sandbox
+		// denial, host unreachable. The default TypeError message is just
+		// "Failed to fetch" with no URL — repackage it so the failing
+		// endpoint shows up in the Recent errors detail panel.
+		const detail = err instanceof Error ? err.message : String(err)
+		const wrapped = new Error(`fetch failed for ${url}: ${detail}`)
+		;(wrapped as Error & { cause?: unknown }).cause = err
+		throw wrapped
+	}
 	if (res.status === 401) return { status: 401, plaintext: '' }
 	if (!res.ok && res.status !== 200) {
 		return { status: res.status, plaintext: '' }

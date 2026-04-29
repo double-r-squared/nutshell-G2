@@ -151,6 +151,12 @@ function SortableSessionCard({
 	onOpen: () => void
 	onDelete: () => void
 }) {
+	// Drag listeners on the explicit handle, NOT the whole card. With
+	// the listeners on the card AND onClick={onOpen}, dnd-kit's
+	// PointerSensor delay-activation occasionally swallowed the click —
+	// hold-to-drag worked but tap-to-open didn't. Splitting the surfaces
+	// makes both gestures unambiguous: drag from the handle, tap
+	// anywhere else to open.
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
 		useSortable({ id: session.id })
 	const lastTurn = session.turns[session.turns.length - 1]
@@ -158,9 +164,7 @@ function SortableSessionCard({
 	return (
 		<Card
 			ref={setNodeRef}
-			{...attributes}
-			{...listeners}
-			className="shadow-md cursor-grab active:cursor-grabbing"
+			className="shadow-md cursor-pointer"
 			style={{
 				transform: CSS.Transform.toString(transform),
 				transition,
@@ -181,6 +185,18 @@ function SortableSessionCard({
 				<div className="flex items-center gap-1 shrink-0">
 					<button
 						type="button"
+						{...attributes}
+						{...listeners}
+						aria-label="Drag to reorder"
+						title="Drag to reorder"
+						onClick={(e) => e.stopPropagation()}
+						className="size-8 inline-flex items-center justify-center rounded-[6px] text-text-dim hover:text-text hover:bg-surface-light transition-colors cursor-grab active:cursor-grabbing"
+						style={{ touchAction: 'none' }}
+					>
+						<DragHandleIcon />
+					</button>
+					<button
+						type="button"
 						onPointerDown={(e) => e.stopPropagation()}
 						onClick={(e) => {
 							e.stopPropagation()
@@ -194,6 +210,28 @@ function SortableSessionCard({
 				</div>
 			</div>
 		</Card>
+	)
+}
+
+// Six-dot grab affordance — same SVG NotesView used to ship before the
+// whole-card-draggable rework. Stroke uses currentColor so the row's
+// hover state recolors the dots cleanly.
+function DragHandleIcon() {
+	return (
+		<svg
+			width="16"
+			height="16"
+			viewBox="0 0 24 24"
+			fill="currentColor"
+			aria-hidden="true"
+		>
+			<circle cx="9" cy="6" r="1.4" />
+			<circle cx="9" cy="12" r="1.4" />
+			<circle cx="9" cy="18" r="1.4" />
+			<circle cx="15" cy="6" r="1.4" />
+			<circle cx="15" cy="12" r="1.4" />
+			<circle cx="15" cy="18" r="1.4" />
+		</svg>
 	)
 }
 
