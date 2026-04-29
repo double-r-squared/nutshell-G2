@@ -1220,11 +1220,7 @@ export class GlassesApp {
 	}
 
 	private handleHomeList(et: OsEventTypeList, idx: number | undefined) {
-		// Index axis: [0] = hide row, [1..projectCount] = projects,
-		// [projectCount+1..] = notes. totalCount counts all of them.
-		const projects = this.homeProjects()
-		const projectCount = projects.length
-		const totalCount = 1 + projectCount + this.state.items.length
+		const totalCount = this.state.items.length + this.homeProjects().length
 		if (
 			et === OsEventTypeList.SCROLL_TOP_EVENT &&
 			this.state.itemIndex === 0
@@ -1250,21 +1246,18 @@ export class GlassesApp {
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			if (nextIndex < 0) return
-			// First row is the hide-UI affordance. Subsequent rows are
-			// projects, then notes — adjust the item lookup by 1.
-			if (nextIndex === 0) {
-				this.state.uiHidden = true
-				void this.pushBlank().then(() => this.notify())
-				return
-			}
-			const adjusted = nextIndex - 1
-			if (adjusted < projectCount) {
-				const project = projects[adjusted]
+			// Projects render first in the home list (see recent-view.ts),
+			// so indices below project count target a project; the
+			// remainder map to notes by subtracting the project offset.
+			const projects = this.homeProjects()
+			const projectCount = projects.length
+			if (nextIndex < projectCount) {
+				const project = projects[nextIndex]
 				if (project)
 					void this.enterDocHome(project.serverId, project.projectId, undefined)
 				return
 			}
-			const noteIdx = adjusted - projectCount
+			const noteIdx = nextIndex - projectCount
 			if (!this.state.items[noteIdx]) return
 			const targetId = this.state.items[noteIdx].id
 			const reordered = markActive(targetId)
@@ -1286,8 +1279,14 @@ export class GlassesApp {
 			})
 			return
 		}
+		// Double-tap on home soft-hides the UI — the on-glass display
+		// goes blank apart from a clock/battery status row, and the
+		// next single tap restores. Replaces the previous double-tap-
+		// to-exit-app gesture; closing the app is now expected via the
+		// Even Hub menu, not from inside Nutshell.
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			void this.bridge.shutDownPageContainer(1)
+			this.state.uiHidden = true
+			void this.pushBlank().then(() => this.notify())
 		}
 	}
 
