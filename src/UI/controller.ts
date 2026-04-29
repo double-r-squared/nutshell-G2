@@ -1775,11 +1775,27 @@ export class GlassesApp {
 		})
 
 		if (this.state.screen === 'home') {
-			void this.bridge.shutDownPageContainer(1)
+			// Soft-hide the on-glass display. Replaces the previous double-
+			// tap-to-exit-app gesture; closing the app is now expected via
+			// the Even Hub menu, not from inside Nutshell. Single tap on
+			// the blank surface restores. (The duplicate patch in
+			// handleHomeList was unreachable — the bridge fires home double-
+			// tap as a system event, not a list event, so the system path
+			// is the only one that matters.)
+			this.state.uiHidden = true
+			void this.pushBlank().then(() => this.notify())
 			return
 		}
 		if (this.state.screen === 'mode-menu') {
-			void this.pushHome(true).then(() => this.notify())
+			// Same — double-tap on the root menu hides the UI.
+			this.state.uiHidden = true
+			void this.pushBlank().then(() => this.notify())
+			return
+		}
+		if (this.state.screen === 'chat') {
+			// Chat screen exits back to home on tap (single or double).
+			// Route the system-level double-tap there too.
+			this.handleChatInput(et)
 			return
 		}
 		if (this.state.screen === 'remote-list') {
