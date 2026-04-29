@@ -79,15 +79,25 @@ Conventions below).
 │   │   │                           #   so taps stay taps). Order persists locally
 │   │   │                           #   and propagates to the glasses home list
 │   │   │                           #   via state.items.
+│   │   ├── ChatView.tsx            # Top-level chat tab (sibling of NotesView,
+│   │   │                           #   reached via the [chat][notes] segmented
+│   │   │                           #   toggle in the App header). Internal nav:
+│   │   │                           #   sessions list ↔ chat detail. Detail is the
+│   │   │                           #   typing surface ONLY (textarea + back + WS
+│   │   │                           #   status row); the actual chat display lives
+│   │   │                           #   on the glasses, driven via
+│   │   │                           #   glassesApp.enterChat / updateChatInput /
+│   │   │                           #   setChatHistory.
 │   │   └── SettingsView.tsx        # OpenRouter, Server (collapsible w/ IP+key+
 │   │                               #   LLM rows, info popover, eye+copy), LLM
 │   │                               #   routing SegmentedControl (Off/Prefer/
 │   │                               #   Strict), Glasses layout (collapsible:
 │   │                               #   topic-width / topic-chars / preview-chars
-│   │                               #   sliders + indent toggle, debounced auto-
-│   │                               #   repush), Head gestures (info popover),
-│   │                               #   Developer (default-collapsed, Glasses
-│   │                               #   status row + sync + scrollable log)
+│   │                               #   / chat-input-height sliders + indent
+│   │                               #   toggle, debounced auto-repush), Head
+│   │                               #   gestures (info popover), Developer
+│   │                               #   (default-collapsed, Glasses status row +
+│   │                               #   sync + scrollable log)
 │   │
 │   ├── modals/
 │   │   └── SyncDiscardFlow.tsx     # Two-step Dialog: Sync/Discard + type-to-confirm
@@ -131,6 +141,21 @@ Conventions below).
 │   │   │                           #   refetch). 5-min stale timeout.
 │   │   │                           #   ServerUpdatingOverlay +
 │   │   │                           #   ServerUpdatingBanner read it.
+│   │   ├── sessions.ts             # Phone-only chat sessions singleton.
+│   │   │                           #   Persisted at nutshell:sessions:items;
+│   │   │                           #   sortByActive + lastActiveAt-stamp
+│   │   │                           #   reorder durability (mirror of items
+│   │   │                           #   pattern in store.ts).
+│   │   ├── error-routing.ts        # classifyIngestError(err) — picks the
+│   │   │                           #   right Recent-errors log target
+│   │   │                           #   (server vs OR), pushes the entry,
+│   │   │                           #   returns IngestStatus error fields.
+│   │   ├── error-navigation.ts     # Cross-component coordinator for the
+│   │   │                           #   LoadingPopup's "see settings" tap →
+│   │   │                           #   App flips view, target card consumes
+│   │   │                           #   request and pulses the row.
+│   │   ├── server-errors.ts        # Server-side Recent-errors singleton
+│   │   │                           #   (parallel to openrouter-errors).
 │   │   └── AppContext.tsx          # bridge / glassesApp / headGestures / store
 │   │
 │   ├── types.ts           # Item / Section / QA / FileEntry / ServerEntry
@@ -151,9 +176,14 @@ Conventions below).
 │   │   ├── qa-view.ts             # QA Bank list overlay + QA Detail screen
 │   │   ├── doc-home-view.ts       # doc-home (folder/file browser)
 │   │   ├── head-gestures.ts       # IMU accelerometer → look-up/look-down
-│   │   ├── mode-menu-view.ts      # LEGACY — unreachable, kept for possible revival
-│   │   ├── remote-list-view.ts    # LEGACY — same
-│   │   ├── constants.ts           # screen constants (MAX widths, timeouts)
+│   │   ├── mode-menu-view.ts      # root mode-menu (Local Notes / Doc Servers).
+│   │   │                          #   Double-tap soft-hides the UI (see uiHidden
+│   │   │                          #   on AppState).
+│   │   ├── remote-list-view.ts    # remote project list (reachable from
+│   │   │                          #   mode-menu → Doc Servers)
+│   │   ├── constants.ts           # screen constants (MAX widths, timeouts,
+│   │   │                          #   container IDs incl. CHAT_HISTORY_ID +
+│   │   │                          #   CHAT_INPUT_ID + BLANK_ID)
 │   │   └── text-utils.ts          # shared text-clipping helpers
 │   │
 │   ├── client/            # External services (OpenRouter, Nutshell server, etc.)
@@ -166,10 +196,17 @@ Conventions below).
 │   │   ├── doc-session.ts         # per-server HTTP/WS lifecycle + events
 │   │   ├── doc-list.ts            # flat vs grouped folder ordering
 │   │   ├── glasses-layout.ts      # persisted layout knobs (indent mode, topic
-│   │   │                          #   split, preview chars/lines). Read on
-│   │   │                          #   every render by long-form-view + the
-│   │   │                          #   doc-home labeler. Written from the
+│   │   │                          #   split, topic chars, preview chars,
+│   │   │                          #   chat input height). Read on every render
+│   │   │                          #   by long-form-view, doc-home labeler, and
+│   │   │                          #   the chat screen pushes. Written from the
 │   │   │                          #   Glasses-layout settings card.
+│   │   ├── chat-ws.ts             # useChatKeys(sessionId) — WS lifecycle hook
+│   │   │                          #   for /chat/keys. Opens on chat-detail
+│   │   │                          #   mount, runs encrypted hello, ships
+│   │   │                          #   keystrokes (16 ms debounced), exposes
+│   │   │                          #   {connected, displayed, send}. Linear-
+│   │   │                          #   backoff reconnect.
 │   │   ├── server-llm.ts          # "route LLM through server" toggle + helper
 │   │   └── prompts/               # LLM harnesses (text files)
 │   │
@@ -255,14 +292,24 @@ containers directly. Screens:
 
 | Screen | Source file | Purpose |
 |---|---|---|
-| `home` | recent-view.ts | notes list + `📡 <Name> (N)` server rows |
-| `overview` | long-form-view.ts | split view: section headings (nav) | section preview |
+| `home` | recent-view.ts | notes list + `📡 <Name> (N)` server rows. Double-tap soft-hides UI (sets `uiHidden`). |
+| `overview` | long-form-view.ts | split view: section headings (nav) \| section preview |
 | `reading` | full-text-view.ts | fullscreen text of the selected item |
 | `ask` | ask-view.ts | half-screen top overlay (listening/thinking/answer) |
 | `qa-bank` | qa-view.ts | half-screen bottom list of saved Q&As |
 | `qa-detail` | qa-view.ts | full-screen single Q&A |
 | `doc-home` | doc-home-view.ts | file/folder browser for a Nutshell server project |
-| `mode-menu` · `remote-list` | * | **LEGACY — unreachable** |
+| `mode-menu` | mode-menu-view.ts | root menu (`📝 Local Notes` / `📡 Doc Servers`). Double-tap soft-hides UI. |
+| `remote-list` | remote-list-view.ts | server list reachable from mode-menu |
+| `chat` | controller.ts (inline) | Two-region chat surface — flowing chat history (top, flex) + bordered live input region (bottom, `chat-input-height` setting). Fed via `enterChat` / `updateChatInput` / `setChatHistory`; the WS keystroke I/O lives on the phone (`useChatKeys`). |
+
+**Soft-hide overlay.** Independent of the screen field, an `uiHidden`
+flag on AppState routes `renderCurrent()` to `pushBlank()` — a single
+transparent tap target with a slim status row at the top (clock +
+battery from `onDeviceStatusChanged`). 30-second tick re-pushes while
+hidden so the clock stays current. Single tap on the blank surface
+clears the flag and re-renders the underlying screen at the exact
+indices the user left off on.
 
 **In-flight indicator (cross-cutting).** A small text container at top-right
 appears over any of the screens above whenever an LLM or ingest call is in
