@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AppShell } from 'even-toolkit/web'
+import { AppShell, SegmentedControl } from 'even-toolkit/web'
 import {
 	IcMenuGear,
 	IcMenuHome,
 } from 'even-toolkit/web/icons/svg-icons'
 import { NotesView } from './views/NotesView'
+import { ChatView } from './views/ChatView'
 import { SettingsView } from './views/SettingsView'
+import { getItem, setItem } from './persistence'
 import {
 	SyncDiscardFlow,
 	type ServerOnlyItem,
@@ -30,27 +32,48 @@ interface AppProps {
 	bridgeReady: boolean
 }
 
-// Two screens, stack-style nav. Theme toggle is permanently top-left on
-// both pages. Top-right is a gear (Notes → Settings) or a home icon
-// (Settings → Notes). The header is intentionally transparent and short
-// so it doesn't read as a separate "bar" stacked on top of the Even Hub
-// webview's own chrome.
+// Two-axis nav:
+//   tab:   'chat' | 'notes'  — top-level segmented toggle in the header
+//   view:  'notes' | 'settings'  — sub-screen WITHIN the notes tab,
+//          reached via the gear. Chat tab manages its own internal nav
+//          (sessions list ↔ chat detail) inside ChatView.
+//
+// The chat/notes tab choice persists across launches. The notes/settings
+// sub-screen does NOT persist — first-mount of the notes tab always
+// lands on NotesView.
 type ViewKey = 'notes' | 'settings'
+type TabKey = 'chat' | 'notes'
+
+const TAB_KEY = 'nutshell:tab'
+
+function readTab(): TabKey {
+	const raw = getItem(TAB_KEY)
+	return raw === 'chat' ? 'chat' : 'notes'
+}
 
 export function App({ bridgeReady }: AppProps) {
 	const { glassesApp, store } = useAppCtx()
 	useAppBump(store)
+	const [tab, setTabState] = useState<TabKey>(() => readTab())
 	const [view, setView] = useState<ViewKey>('notes')
 	const [syncPrompt, setSyncPrompt] = useState<ServerOnlyItem[] | null>(null)
 
+	const setTab = useCallback((next: TabKey) => {
+		setTabState(next)
+		setItem(TAB_KEY, next)
+	}, [])
+
 	// LoadingPopup error state's "see settings for more detail" link
-	// writes a navigation request — consume it here to flip to Settings.
-	// The relevant Recent-errors card consumes the same request to
-	// expand + pulse the most recent row.
+	// writes a navigation request — consume it here to flip back to the
+	// notes tab AND its settings sub-view. The relevant Recent-errors
+	// card consumes the same request to expand + pulse the most recent
+	// row.
 	const navRequest = useNavigationRequest()
 	useEffect(() => {
-		if (navRequest && view !== 'settings') setView('settings')
-	}, [navRequest, view])
+		if (!navRequest) return
+		if (tab !== 'notes') setTab('notes')
+		if (view !== 'settings') setView('settings')
+	}, [navRequest, tab, view, setTab])
 
 	useEffect(() => {
 		;(window as Window & { __nutshellShowSync?: (items: ServerOnlyItem[]) => void }).__nutshellShowSync =
@@ -86,21 +109,38 @@ export function App({ bridgeReady }: AppProps) {
 		console.info(`[reconcile] discarded ${items.length} server-only notes`)
 	}, [])
 
+	const showGear = tab === 'notes'
+
 	const header = (
-		<div className="px-3 pt-2 pb-1 flex items-center justify-between">
+		<div className="px-3 pt-2 pb-1 flex items-center gap-2">
 			<ThemeToggle />
-			{view === 'notes' ? (
-				<IconButton
-					label="Settings"
-					onClick={() => setView('settings')}
-					icon={<IcMenuGear width={22} height={22} />}
+			<div className="flex-1 flex justify-center">
+				<SegmentedControl
+					size="small"
+					options={[
+						{ value: 'chat', label: 'chat' },
+						{ value: 'notes', label: 'notes' },
+					]}
+					value={tab}
+					onValueChange={(v) => setTab(v as TabKey)}
 				/>
+			</div>
+			{showGear ? (
+				view === 'notes' ? (
+					<IconButton
+						label="Settings"
+						onClick={() => setView('settings')}
+						icon={<IcMenuGear width={22} height={22} />}
+					/>
+				) : (
+					<IconButton
+						label="Home"
+						onClick={() => setView('notes')}
+						icon={<IcMenuHome width={22} height={22} />}
+					/>
+				)
 			) : (
-				<IconButton
-					label="Home"
-					onClick={() => setView('notes')}
-					icon={<IcMenuHome width={22} height={22} />}
-				/>
+				<div className="size-9" />
 			)}
 		</div>
 	)
@@ -109,7 +149,9 @@ export function App({ bridgeReady }: AppProps) {
 		<>
 			<ServerUpdatingBanner />
 			<AppShell header={header}>
-				{view === 'notes' ? (
+				{tab === 'chat' ? (
+					<ChatView />
+				) : view === 'notes' ? (
 					<NotesView />
 				) : (
 					<SettingsView bridgeReady={bridgeReady} />

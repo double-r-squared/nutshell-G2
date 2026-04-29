@@ -45,3 +45,26 @@ export interface Item {
   lastActiveAt?: number
   qas?: QA[]
 }
+
+// Chat tab — phone-only persistence for v1 (sessions don't sync to the
+// Nutshell server; promote to server-backed once the keystroke loop
+// produces durable content).
+//
+// A Session is a list of Q-A pairs (Turns). Each turn is one user
+// prompt + one assistant reply. v1's keystroke loop only produces
+// the user side — the reply field stays empty until the LLM hop lands.
+
+export interface Turn {
+	id: string
+	prompt: string
+	reply: string
+	createdAt: number
+}
+
+export interface Session {
+	id: string
+	title: string
+	createdAt: number
+	lastActiveAt?: number
+	turns: Turn[]
+}

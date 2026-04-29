@@ -1,0 +1,135 @@
+import { useSyncExternalStore } from 'react'
+import type { Session, Turn } from '../types'
+import { getItem, setItem } from '../persistence'
+
+// Phone-only sessions store. Mirrors the Items singleton in store.ts
+// shape-wise (load on first read, persist on every mutation, sort by
+// lastActiveAt) but lives separately because chat sessions are
+// scratchpad-grade for v1 and don't share the notes-sync reconcile
+// path. We can promote to server-backed once the LLM hop lands and
+// sessions carry durable content worth syncing.
+
+const SESSIONS_KEY = 'nutshell:sessions:items'
+
+let sessions: Session[] | null = null
+const listeners = new Set<() => void>()
+
+function notify() {
+	for (const l of listeners) l()
+}
+
+function sortByActive(items: Session[]): Session[] {
+	return [...items].sort((a, b) => {
+		const aKey = a.lastActiveAt ?? a.createdAt
+		const bKey = b.lastActiveAt ?? b.createdAt
+		if (bKey !== aKey) return bKey - aKey
+		return b.createdAt - a.createdAt
+	})
+}
+
+function load(): Session[] {
+	if (sessions != null) return sessions
+	const raw = getItem(SESSIONS_KEY)
+	if (!raw) {
+		sessions = []
+		return sessions
+	}
+	try {
+		const parsed = JSON.parse(raw)
+		if (Array.isArray(parsed)) {
+			sessions = sortByActive(parsed as Session[])
+			return sessions
+		}
+	} catch {}
+	sessions = []
+	return sessions
+}
+
+function save(next: Session[]) {
+	sessions = next
+	setItem(SESSIONS_KEY, JSON.stringify(next))
+	notify()
+}
+
+export function getSessions(): Session[] {
+	return load()
+}
+
+export function useSessions(): Session[] {
+	return useSyncExternalStore(
+		(l) => {
+			listeners.add(l)
+			return () => listeners.delete(l)
+		},
+		getSessions,
+	)
+}
+
+export function createSession(title?: string): Session {
+	const now = Date.now()
+	const session: Session = {
+		id: `session-${now}-${Math.random().toString(36).slice(2, 8)}`,
+		title: title?.trim() || 'New chat',
+		createdAt: now,
+		lastActiveAt: now,
+		turns: [],
+	}
+	const next = [session, ...load()]
+	save(next)
+	return session
+}
+
+export function removeSession(id: string): Session[] {
+	const next = load().filter((s) => s.id !== id)
+	save(next)
+	return next
+}
+
+export function reorderSessions(fromIdx: number, toIdx: number): Session[] {
+	const items = load()
+	if (
+		fromIdx < 0 ||
+		fromIdx >= items.length ||
+		toIdx < 0 ||
+		toIdx >= items.length ||
+		fromIdx === toIdx
+	) {
+		return items
+	}
+	const reordered = [...items]
+	const [moved] = reordered.splice(fromIdx, 1)
+	reordered.splice(toIdx, 0, moved)
+	// Same lastActiveAt-stamp trick we use for notes — bake the user's
+	// order into the sort keys so subsequent loads preserve it.
+	const now = Date.now()
+	const stamped = reordered.map((s, idx) => ({ ...s, lastActiveAt: now - idx }))
+	save(stamped)
+	return stamped
+}
+
+export function markSessionActive(id: string): Session[] {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === id)
+	if (idx < 0) return items
+	const next = [...items]
+	next[idx] = { ...next[idx], lastActiveAt: Date.now() }
+	const sorted = sortByActive(next)
+	save(sorted)
+	return sorted
+}
+
+export function appendTurn(sessionId: string, turn: Turn): Session | null {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === sessionId)
+	if (idx < 0) return null
+	const updated: Session = {
+		...items[idx],
+		turns: [...items[idx].turns, turn],
+		lastActiveAt: Date.now(),
+	}
+	const next = [...items]
+	next[idx] = updated
+	const sorted = sortByActive(next)
+	save(sorted)
+	return updated
+}
