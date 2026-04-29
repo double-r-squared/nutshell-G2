@@ -49,9 +49,7 @@ import {
 	BUSY_TICK_MS,
 	CHAT_HISTORY_ID,
 	CHAT_INPUT_ID,
-	CHAT_TITLE_ID,
 	H,
-	HOME_TITLE_H,
 	ITEM_NAME_MAX,
 	OVW_NAV_ID,
 	OVW_PREVIEW_ID,
@@ -380,54 +378,40 @@ export class GlassesApp {
 
 	// ── Chat screen ────────────────────────────────────────────────────────────
 	//
-	// Three regions stacked vertically:
-	//   title    (HOME_TITLE_H) — chat session title
-	//   history  (flex)         — committed prompts from this session,
-	//                             newest at the bottom, scrollable
-	//   input    (chat-input-height setting) — live keystroke echo from
-	//                             the phone's WS feed, bordered so it
-	//                             reads as the active input area
+	// Two regions stacked vertically — together they fill the full
+	// screen, no title bar:
+	//   chat text (flex)                    — running conversation
+	//   input region (chat-input-height)    — live keystroke echo from
+	//                                         the phone's WS feed,
+	//                                         bordered so it reads as
+	//                                         the active input area
 	//
+	// Layout responds to the `chat-input-height` setting on the phone —
+	// changing the slider re-pushes the screen with new region sizes.
 	// Doesn't own the WS — phone-side `useChatKeys` does the I/O and
-	// forwards the echoed text into this screen via updateChatInput().
+	// forwards the echoed text via updateChatInput().
 
 	private async pushChat() {
 		if (this.rendering) return false
 		this.rendering = true
 		const inputHeight = getChatInputHeight()
-		const historyTop = HOME_TITLE_H
-		const historyHeight = H - HOME_TITLE_H - inputHeight
+		const historyHeight = Math.max(40, H - inputHeight)
 		const inputTop = H - inputHeight
-		const title = sanitize(this.state.chatTitle ?? 'Chat')
 		const historyText = formatChatHistory(this.state.chatHistoryPrompts ?? [])
 		const inputText = this.state.chatDisplayedInput ?? ''
-		const titleC = new TextContainerProperty({
+		const history = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
 			width: W,
-			height: HOME_TITLE_H,
-			borderWidth: 0,
-			borderColor: 0,
-			borderRadius: 0,
-			paddingLength: 6,
-			containerID: CHAT_TITLE_ID,
-			containerName: 'chat-title',
-			isEventCapture: 0,
-			content: title,
-		})
-		const history = new TextContainerProperty({
-			xPosition: 0,
-			yPosition: historyTop,
-			width: W,
-			height: Math.max(40, historyHeight),
+			height: historyHeight,
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 6,
 			containerID: CHAT_HISTORY_ID,
 			containerName: 'chat-history',
-			isEventCapture: 0,
-			content: historyText || '(no committed prompts yet — type below)',
+			isEventCapture: 1,
+			content: historyText || '(no messages yet — type on the phone)',
 		})
 		const input = new TextContainerProperty({
 			xPosition: 0,
@@ -445,8 +429,8 @@ export class GlassesApp {
 		})
 		try {
 			const ok = await this.renderPage('chat', {
-				containerTotalNum: 3,
-				textObject: [titleC, history, input],
+				containerTotalNum: 2,
+				textObject: [history, input],
 			})
 			if (!ok) return false
 			this.state.screen = 'chat'
@@ -1859,18 +1843,20 @@ export class GlassesApp {
 // the proportional font so exact column alignment isn't possible —
 // 28 spaces of separation lands the battery near the right edge at
 // the default container width without clipping.
-// Render the committed prompt history as a stack of bullet rows,
-// newest at the bottom so the user's eye lands near the live input
-// region. Each prompt is truncated to a comfortable line width — the
-// glasses font is proportional, 60 chars is roughly the width of the
-// screen at default settings.
+// Render the running conversation as flowing text — each committed
+// prompt prefixed with "> " on its own line, blank line between them
+// for readability. Newest at the bottom so the user's eye sits near
+// the input region underneath. Truncated to a comfortable line width
+// (proportional font; 60 chars ~ default-screen width).
 function formatChatHistory(prompts: string[]): string {
 	if (prompts.length === 0) return ''
-	const cleaned = prompts.map((p) => sanitize(p).replace(/\s+/g, ' ').trim())
+	const cleaned = prompts
+		.map((p) => sanitize(p).replace(/\s+/g, ' ').trim())
+		.filter((p) => p.length > 0)
 	return cleaned
 		.slice(-8)
-		.map((p) => `• ${trunc(p, 60)}`)
-		.join('\n')
+		.map((p) => `> ${trunc(p, 60)}`)
+		.join('\n\n')
 }
 
 function formatBlankStatus(batteryLevel: number | undefined): string {
