@@ -44,6 +44,7 @@ import {
 	ASK_ANSWER_BYTES,
 	ASK_MIN_RECORDING_MS,
 	ASK_TEXT_ID,
+	BLANK_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
 	H,
@@ -52,6 +53,7 @@ import {
 	OVW_PREVIEW_ID,
 	READ_TEXT_ID,
 	STARTUP_READING_BYTES,
+	W,
 } from './constants'
 import { getPreviewChars } from '../client/glasses-layout'
 import { busyIndicator, glyphFor, type BusyProvider, type BusyState } from './busy-indicator'
@@ -122,6 +124,16 @@ export interface AppState {
 	// Top-right in-flight indicator. Present while an LLM or ingest call is
 	// in flight; null when idle. See `busy-indicator.ts`.
 	busy?: BusyState | null
+	// Soft-hide flag — the user tapped "hide UI" on home or double-tapped
+	// the root menu. The full screen + index state is preserved; while
+	// this is on we render a minimal status bar (clock + battery) and a
+	// big empty tap target instead. Cleared by a tap, which re-renders
+	// whatever screen the user came from. Not persisted across launches.
+	uiHidden?: boolean
+	// Latest batteryLevel from the SDK's onDeviceStatusChanged. Used by
+	// pushBlank to render the corner battery readout. Undefined when the
+	// SDK hasn't reported one yet.
+	batteryLevel?: number
 	onChange?: () => void
 }
 
@@ -141,6 +153,7 @@ export class GlassesApp {
 		| 'mode-menu'
 		| 'remote-list'
 		| 'doc-home'
+		| 'blank'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -176,6 +189,18 @@ export class GlassesApp {
 				this.handleAudio(evt.audioEvent.audioPcm)
 			}
 		})
+		// Track battery level from the SDK so the soft-hide screen can
+		// surface a "glasses are alive" status bar. The SDK fires this
+		// callback whenever device telemetry changes; we just keep the
+		// latest value cached on state.
+		this.bridge.onDeviceStatusChanged((status) => {
+			if (typeof status.batteryLevel === 'number') {
+				this.state.batteryLevel = status.batteryLevel
+				if (this.state.uiHidden) {
+					void this.pushBlank()
+				}
+			}
+		})
 		await this.renderCurrent()
 	}
 
@@ -189,6 +214,13 @@ export class GlassesApp {
 	}
 
 	private async renderCurrent() {
+		// Soft-hide takes precedence over the screen state. The screen field
+		// itself is preserved so the next handleBlank tap can re-render
+		// exactly where the user left off.
+		if (this.state.uiHidden) {
+			await this.pushBlank()
+			return
+		}
 		if (this.state.screen === 'home') await this.pushHome()
 		else if (this.state.screen === 'overview') await this.pushOverview()
 		else if (this.state.screen === 'ask') await this.pushAsk()
@@ -256,6 +288,80 @@ export class GlassesApp {
 			return true
 		} finally {
 			this.rendering = false
+		}
+	}
+
+	// Soft-hide surface — minimal status row with the current time and
+	// battery percentage so the user can tell the glasses aren't
+	// powered off, plus a full-screen tap target that captures the
+	// restore tap. The screen field underneath isn't touched so
+	// renderCurrent() picks back up at the exact spot the user left
+	// off when uiHidden flips false.
+	private async pushBlank() {
+		if (this.rendering) return false
+		this.rendering = true
+		const status = formatBlankStatus(this.state.batteryLevel)
+		const statusBar = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: 0,
+			width: W,
+			height: 40,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 12,
+			containerID: BLANK_ID,
+			containerName: 'blank-status',
+			isEventCapture: 0,
+			content: status,
+		})
+		const tap = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: 40,
+			width: W,
+			height: H - 40,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 0,
+			containerID: BLANK_ID + 100,
+			containerName: 'blank',
+			isEventCapture: 1,
+			content: '',
+		})
+		try {
+			const ok = await this.renderPage('home', {
+				containerTotalNum: 2,
+				textObject: [statusBar, tap],
+			})
+			if (!ok) return false
+			this.activeContainerName = 'blank'
+			this.startBlankTick()
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	// While the soft-hide surface is up, re-push it once a minute so the
+	// clock stays current. Auto-stops when uiHidden flips false.
+	private blankTickHandle: ReturnType<typeof setInterval> | null = null
+
+	private startBlankTick() {
+		if (this.blankTickHandle != null) return
+		this.blankTickHandle = setInterval(() => {
+			if (!this.state.uiHidden) {
+				this.stopBlankTick()
+				return
+			}
+			void this.pushBlank()
+		}, 30_000)
+	}
+
+	private stopBlankTick() {
+		if (this.blankTickHandle != null) {
+			clearInterval(this.blankTickHandle)
+			this.blankTickHandle = null
 		}
 	}
 
@@ -738,8 +844,13 @@ export class GlassesApp {
 	}
 
 	private handleModeMenuList(et: OsEventTypeList, idx: number | undefined) {
+		// Double-tap on the root menu hides the UI. Single-taps still
+		// drill into the named branch (Local Notes / Doc Servers).
+		// To go back to home from here, the user picks the Local Notes
+		// row — there's no "back" from the root.
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			void this.pushHome(true).then(() => this.notify())
+			this.state.uiHidden = true
+			void this.pushBlank().then(() => this.notify())
 			return
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
@@ -1109,7 +1220,11 @@ export class GlassesApp {
 	}
 
 	private handleHomeList(et: OsEventTypeList, idx: number | undefined) {
-		const totalCount = this.state.items.length + this.homeProjects().length
+		// Index axis: [0] = hide row, [1..projectCount] = projects,
+		// [projectCount+1..] = notes. totalCount counts all of them.
+		const projects = this.homeProjects()
+		const projectCount = projects.length
+		const totalCount = 1 + projectCount + this.state.items.length
 		if (
 			et === OsEventTypeList.SCROLL_TOP_EVENT &&
 			this.state.itemIndex === 0
@@ -1135,19 +1250,21 @@ export class GlassesApp {
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			if (nextIndex < 0) return
-			// Projects are rendered first in the home list (see
-			// recent-view.ts), so indices below project count target a
-			// project; the remainder map to notes by subtracting the
-			// project offset.
-			const projects = this.homeProjects()
-			const projectCount = projects.length
-			if (nextIndex < projectCount) {
-				const project = projects[nextIndex]
+			// First row is the hide-UI affordance. Subsequent rows are
+			// projects, then notes — adjust the item lookup by 1.
+			if (nextIndex === 0) {
+				this.state.uiHidden = true
+				void this.pushBlank().then(() => this.notify())
+				return
+			}
+			const adjusted = nextIndex - 1
+			if (adjusted < projectCount) {
+				const project = projects[adjusted]
 				if (project)
 					void this.enterDocHome(project.serverId, project.projectId, undefined)
 				return
 			}
-			const noteIdx = nextIndex - projectCount
+			const noteIdx = adjusted - projectCount
 			if (!this.state.items[noteIdx]) return
 			const targetId = this.state.items[noteIdx].id
 			const reordered = markActive(targetId)
@@ -1378,6 +1495,19 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
+		// While the UI is soft-hidden the only container on screen is the
+		// blank tap target (containerName === 'blank'). Any tap on it
+		// clears the hidden flag and re-renders whatever screen we left
+		// off on. Double-tap and other gestures are intentionally no-ops
+		// for v1 — single-tap-to-restore is the whole vocabulary here.
+		if (this.state.uiHidden) {
+			if (et === OsEventTypeList.CLICK_EVENT) {
+				this.state.uiHidden = false
+				this.stopBlankTick()
+				void this.renderCurrent().then(() => this.notify())
+			}
+			return
+		}
 		if (this.state.screen === 'overview') {
 			if (containerName && containerName !== 'preview') return
 			this.handleOverviewInput(et)
@@ -1550,7 +1680,10 @@ export class GlassesApp {
 		if (this.state.itemIndex >= items.length) {
 			this.state.itemIndex = Math.max(0, items.length - 1)
 		}
-		if (this.state.screen === 'home') {
+		// Don't redraw the home list while UI is soft-hidden. The new
+		// items are now in state; the user will see them when they tap
+		// to restore.
+		if (this.state.screen === 'home' && !this.state.uiHidden) {
 			await this.pushHome()
 		}
 		this.notify()
@@ -1566,4 +1699,21 @@ export class GlassesApp {
 	private logEvent(kind: 'list' | 'text' | 'sys', payload: object) {
 		console.debug(`[event:${kind}]`, payload)
 	}
+}
+
+// Soft-hide status row: 24-h time on the left, battery icon + percent
+// on the right, hand-padded to space them apart. The G2 SDK renders
+// the proportional font so exact column alignment isn't possible —
+// 28 spaces of separation lands the battery near the right edge at
+// the default container width without clipping.
+function formatBlankStatus(batteryLevel: number | undefined): string {
+	const time = new Date().toLocaleTimeString([], {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: false,
+	})
+	const battery =
+		typeof batteryLevel === 'number' ? `🔋 ${Math.round(batteryLevel)}%` : ''
+	if (!battery) return time
+	return `${time}${' '.repeat(28)}${battery}`
 }

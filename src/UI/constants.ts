@@ -44,6 +44,7 @@ export const DOC_HOME_LABEL_MAX = 48
 // any container shorter than the natural line height as scrollable and
 // rendering breaks. 40 px gives one comfortable line with margin.
 export const BUSY_ID = 12
+export const BLANK_ID = 13
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge

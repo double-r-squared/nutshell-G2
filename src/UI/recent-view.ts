@@ -17,6 +17,13 @@ import {
 
 const STAMP_COL = 10 // char-width of the timestamp column on the left.
 
+// First row of the home list — soft-hides the entire UI on tap. The
+// screen + selection state is preserved; tapping the blank surface
+// after this restores the user to where they were. Index 0 is reserved
+// for it; project / note indexing in `handleHomeList` shifts by 1.
+export const HIDE_ROW_LABEL = '  ↘  hide UI'
+export const HIDE_ROW_INDEX = 0
+
 export function homeListLabels(items: Item[], serverLabels: string[] = []) {
 	const noteLabels = items.slice(0, 20).map((it) => {
 		const stamp = formatRelative(it.lastActiveAt ?? it.createdAt)
@@ -24,10 +31,9 @@ export function homeListLabels(items: Item[], serverLabels: string[] = []) {
 		const title = trunc(sanitize(it.title), budget)
 		return `${stamp.padEnd(STAMP_COL)} · ${title}`
 	})
-	// Projects come first so a small project list sits above the rolling
-	// notes feed and is always at-hand. Indexing in `handleHomeList`
-	// mirrors this: idx < projects.length → project, else → note.
-	return [...serverLabels, ...noteLabels]
+	// Order: hide row at index 0, then projects, then notes. The
+	// indexing in `handleHomeList` mirrors this exactly.
+	return [HIDE_ROW_LABEL, ...serverLabels, ...noteLabels]
 }
 
 export function homeTitle(): TextContainerProperty {
