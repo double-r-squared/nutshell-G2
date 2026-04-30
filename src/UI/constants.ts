@@ -45,9 +45,14 @@ export const DOC_HOME_LABEL_MAX = 48
 // rendering breaks. 40 px gives one comfortable line with margin.
 export const BUSY_ID = 12
 export const BLANK_ID = 13
-export const CHAT_TITLE_ID = 14
-export const CHAT_HISTORY_ID = 15
-export const CHAT_INPUT_ID = 16
+// Chat surface — three-screen architecture (chat-list / chat-prompt /
+// chat-expanded). Container IDs are scoped per-screen but kept in one
+// numbering pool to avoid collisions when overlaying (e.g. busy
+// indicator over a chat screen).
+export const CHAT_NAV_ID = 14         // topic list (left) on chat-list
+export const CHAT_PREVIEW_ID = 15     // preview (right) on chat-list
+export const CHAT_STREAM_ID = 16      // selected-prompt body — chat-prompt + chat-expanded
+export const CHAT_INPUT_ID = 17       // bordered input region — chat-prompt only
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge

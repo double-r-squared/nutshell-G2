@@ -83,11 +83,17 @@ Conventions below).
 │   │   │                           #   reached via the [chat][notes] segmented
 │   │   │                           #   toggle in the App header). Internal nav:
 │   │   │                           #   sessions list ↔ chat detail. Detail is the
-│   │   │                           #   typing surface ONLY (textarea + back + WS
-│   │   │                           #   status row); the actual chat display lives
-│   │   │                           #   on the glasses, driven via
-│   │   │                           #   glassesApp.enterChat / updateChatInput /
-│   │   │                           #   setChatHistory.
+│   │   │                           #   typing surface ONLY (textarea w/ 0/999
+│   │   │                           #   char counter + back + WS status row); the
+│   │   │                           #   actual chat display lives on the glasses
+│   │   │                           #   as three screens (chat-list / chat-prompt
+│   │   │                           #   / chat-expanded), driven via
+│   │   │                           #   glassesApp.enterChatList / enterChatPrompt
+│   │   │                           #   / setChatTopics / updateChatInput /
+│   │   │                           #   setChatSendHandler. Phone pre-truncates
+│   │   │                           #   topic strings (getTopicChars), glasses
+│   │   │                           #   render verbatim. Single tap on the input
+│   │   │                           #   region commits the textarea draft.
 │   │   └── SettingsView.tsx        # OpenRouter, Server (collapsible w/ IP+key+
 │   │                               #   LLM rows, info popover, eye+copy), LLM
 │   │                               #   routing SegmentedControl (Off/Prefer/
@@ -182,8 +188,9 @@ Conventions below).
 │   │   ├── remote-list-view.ts    # remote project list (reachable from
 │   │   │                          #   mode-menu → Doc Servers)
 │   │   ├── constants.ts           # screen constants (MAX widths, timeouts,
-│   │   │                          #   container IDs incl. CHAT_HISTORY_ID +
-│   │   │                          #   CHAT_INPUT_ID + BLANK_ID)
+│   │   │                          #   container IDs incl. CHAT_NAV_ID,
+│   │   │                          #   CHAT_PREVIEW_ID, CHAT_STREAM_ID,
+│   │   │                          #   CHAT_INPUT_ID, BLANK_ID)
 │   │   └── text-utils.ts          # shared text-clipping helpers
 │   │
 │   ├── client/            # External services (OpenRouter, Nutshell server, etc.)
@@ -301,7 +308,9 @@ containers directly. Screens:
 | `doc-home` | doc-home-view.ts | file/folder browser for a Nutshell server project |
 | `mode-menu` | mode-menu-view.ts | root menu (`📝 Local Notes` / `📡 Doc Servers`). Double-tap soft-hides UI. |
 | `remote-list` | remote-list-view.ts | server list reachable from mode-menu |
-| `chat` | controller.ts (inline) | Two-region chat surface — flowing chat history (top, flex) + bordered live input region (bottom, `chat-input-height` setting). Fed via `enterChat` / `updateChatInput` / `setChatHistory`; the WS keystroke I/O lives on the phone (`useChatKeys`). |
+| `chat-list` | controller.ts (inline) | Long-form-shape: pre-truncated topic list (left, marker on selected row) + preview of the selected prompt's full content (right). Same `getTopicSplit` / `getTopicChars` knobs as the overview screen. Single tap → `chat-prompt`; double tap → home. |
+| `chat-prompt` | controller.ts (inline) | Split: stream container (top, selected prompt + reply) + bordered input region (bottom, live keystroke echo). Input region is the **only** event-capturing container on this screen — single tap fires the phone-side `chatSendHandler` (commits the textarea draft); double tap → `chat-expanded`. Bottom region height = `chat-input-height` setting. |
+| `chat-expanded` | controller.ts (inline) | Full-screen paged stream (same shape as `reading`). Pages via `paginateBytes(STARTUP_TEXT_BYTES)`. Single tap → `chat-prompt` (input region restored, phone-side draft preserved); double tap → `chat-list`; scroll = page through content. |
 
 **Soft-hide overlay.** Independent of the screen field, an `uiHidden`
 flag on AppState routes `renderCurrent()` to `pushBlank()` — a single

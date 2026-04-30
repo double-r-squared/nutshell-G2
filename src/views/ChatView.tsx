@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
 	Button,
 	Card,
@@ -34,6 +34,9 @@ import {
 	useSessions,
 } from '../state/sessions'
 import { useChatKeys } from '../client/chat-ws'
+import { getTopicChars } from '../client/glasses-layout'
+import { trunc, sanitize } from '../UI/text-utils'
+import { STARTUP_TEXT_BYTES } from '../UI/constants'
 
 // Top-level Chat view. Internal navigation is one level deep:
 //
@@ -248,26 +251,42 @@ function ChatDetailPane({
 	const sessions = useSessions()
 	const session = sessions.find((s) => s.id === sessionId)
 	const [draftText, setDraftText] = useState('')
+	const turnCount = session?.turns.length ?? 0
+	// Selected prompt — defaults to the last committed turn so opening
+	// a session lands on its most recent prompt. Clamps when turns are
+	// added so a fresh commit auto-selects.
+	const [selectedIdx, setSelectedIdx] = useState(Math.max(0, turnCount - 1))
+	useEffect(() => {
+		setSelectedIdx(Math.max(0, turnCount - 1))
+	}, [sessionId, turnCount])
 	const { connected, displayed, send } = useChatKeys(sessionId)
 
-	// Hand the glasses the chat screen on mount + re-seed when turns
-	// change (so a fresh commit shows up in the on-glass history pane).
-	useEffect(() => {
-		if (!session) return
-		const prompts = session.turns.map((t) => t.prompt).filter(Boolean)
-		void glassesApp.enterChat({ title: session.title, historyPrompts: prompts })
-		// Run once per (sessionId, turn-count). No cleanup — glasses
-		// stay on the chat screen if the user navigates away on the
-		// phone; tapping the input region on the glasses exits.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [sessionId, session?.turns.length])
+	// Pre-truncated topic strings the glasses can render verbatim.
+	// Using getTopicChars so the user's overview-nav width budget
+	// applies here too — same proportional-font cap.
+	const topics = useMemo(() => {
+		if (!session) return [] as string[]
+		const cap = getTopicChars()
+		return session.turns
+			.map((t) => sanitize(t.prompt).replace(/\s+/g, ' ').trim())
+			.map((p) => trunc(p || '(empty)', cap))
+	}, [session])
 
-	// Forward each new echo onto the glasses input region.
-	useEffect(() => {
-		if (!connected) return
-		void glassesApp.updateChatInput(displayed)
-	}, [connected, displayed, glassesApp])
+	const streamText = useMemo(() => {
+		if (!session) return ''
+		const turn = session.turns[selectedIdx]
+		if (!turn) return ''
+		const prompt = sanitize(turn.prompt).trim()
+		const reply = sanitize(turn.reply ?? '').trim()
+		if (prompt && reply) return `> ${prompt}\n\n${reply}`
+		if (prompt) return `> ${prompt}`
+		return reply
+	}, [session, selectedIdx])
 
+	// Phone holds the draft; glasses-side single tap on the input
+	// region routes here via setChatSendHandler. Stash the latest
+	// commit fn in a ref so we don't churn the handler on every
+	// keystroke (textarea state changes every key).
 	const onCommit = useCallback(() => {
 		const text = draftText.trim()
 		if (!text || !session) return
@@ -280,6 +299,53 @@ function ChatDetailPane({
 		setDraftText('')
 		send('')
 	}, [draftText, session, send])
+
+	const commitRef = useRef(onCommit)
+	useEffect(() => {
+		commitRef.current = onCommit
+	}, [onCommit])
+
+	useEffect(() => {
+		glassesApp.setChatSendHandler(() => commitRef.current())
+		return () => glassesApp.setChatSendHandler(null)
+	}, [glassesApp])
+
+	// Hand the glasses the right chat screen on mount + re-seed when
+	// session/turn count changes. Empty session → chat-prompt directly
+	// (no topics to pick yet). Populated session → chat-list.
+	useEffect(() => {
+		if (!session) return
+		if (topics.length === 0) {
+			void glassesApp.enterChatPrompt({
+				title: session.title,
+				topics: [],
+				selectedIndex: 0,
+				streamText: '',
+			})
+		} else {
+			void glassesApp.enterChatList({
+				title: session.title,
+				topics,
+				selectedIndex: selectedIdx,
+				streamText,
+			})
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [sessionId, turnCount])
+
+	// Reseed topic + stream state on the glasses when selection changes
+	// without bouncing through enterChatList (which would also reset
+	// page index and screen).
+	useEffect(() => {
+		if (!session || topics.length === 0) return
+		void glassesApp.setChatTopics({ topics, selectedIndex: selectedIdx, streamText })
+	}, [glassesApp, topics, selectedIdx, streamText, session])
+
+	// Forward each new echo onto the glasses input region.
+	useEffect(() => {
+		if (!connected) return
+		void glassesApp.updateChatInput(displayed)
+	}, [connected, displayed, glassesApp])
 
 	if (!session) {
 		return (
@@ -294,6 +360,10 @@ function ChatDetailPane({
 			</div>
 		)
 	}
+
+	const charCount = draftText.length
+	const charLimit = STARTUP_TEXT_BYTES
+	const overLimit = charCount > charLimit
 
 	return (
 		<div className="flex flex-col h-full">
@@ -314,7 +384,7 @@ function ChatDetailPane({
 			<div className="px-4 py-3 text-[13px] text-text-dim border-b border-border">
 				The chat is rendered on the glasses. The phone is the typing
 				surface — what you type echoes onto the glasses input region in
-				real time. Tap the input region on the glasses to exit chat.
+				real time. Tap the input region on the glasses to send.
 			</div>
 
 			<div className="flex-1 min-h-0 p-3">
@@ -331,6 +401,7 @@ function ChatDetailPane({
 							onCommit()
 						}
 					}}
+					maxLength={charLimit}
 					placeholder="Type your message…"
 					className="w-full h-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
 				/>
@@ -350,7 +421,15 @@ function ChatDetailPane({
 							: 'WS disconnected'}
 					</span>
 				</div>
-				<span className="shrink-0">Enter to commit</span>
+				<div className="flex items-center gap-3 shrink-0">
+					<span
+						className={overLimit ? 'text-negative' : ''}
+						aria-label="Prompt character count"
+					>
+						{charCount}/{charLimit}
+					</span>
+					<span>Enter to send</span>
+				</div>
 			</div>
 		</div>
 	)

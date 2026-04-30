@@ -47,17 +47,25 @@ import {
 	BLANK_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
-	CHAT_HISTORY_ID,
 	CHAT_INPUT_ID,
+	CHAT_NAV_ID,
+	CHAT_PREVIEW_ID,
+	CHAT_STREAM_ID,
 	H,
 	ITEM_NAME_MAX,
+	OVW_GAP,
 	OVW_NAV_ID,
 	OVW_PREVIEW_ID,
 	READ_TEXT_ID,
 	STARTUP_READING_BYTES,
+	STARTUP_TEXT_BYTES,
 	W,
 } from './constants'
-import { getChatInputHeight, getPreviewChars } from '../client/glasses-layout'
+import {
+	getChatInputHeight,
+	getPreviewChars,
+	getTopicSplit,
+} from '../client/glasses-layout'
 import { busyIndicator, glyphFor, type BusyProvider, type BusyState } from './busy-indicator'
 import { homeList, homeListLabels, homeTitle } from './recent-view'
 import {
@@ -101,7 +109,16 @@ export type Screen =
 	| 'mode-menu'
 	| 'remote-list'
 	| 'doc-home'
-	| 'chat'
+	// Three-screen chat surface. `chat-list` is the long-form-shape
+	// (topic list left, preview right). `chat-prompt` is the split
+	// (stream container top, input region bottom; input region is the
+	// only event-capturing container on this screen). `chat-expanded`
+	// is the full-screen stream with paging — the input region is
+	// dismissed but the typed prompt is preserved on the phone side
+	// and re-shown when we return.
+	| 'chat-list'
+	| 'chat-prompt'
+	| 'chat-expanded'
 
 type AskPhase = 'recording' | 'thinking' | 'answer' | 'error'
 
@@ -137,12 +154,16 @@ export interface AppState {
 	// pushBlank to render the corner battery readout. Undefined when the
 	// SDK hasn't reported one yet.
 	batteryLevel?: number
-	// Chat tab — phone-side echoes from the /chat/keys WS feed into
-	// these so the glasses can render a prompt-history pane + a live
-	// input region without owning a WS connection of its own.
+	// Chat tab — phone is the source of truth for everything except
+	// the live keystroke echo (chatDisplayedInput). Topic strings are
+	// pre-truncated by the phone using the same layout knobs the
+	// overview / doc-home labelers use; glasses render verbatim.
 	chatTitle?: string
-	chatHistoryPrompts?: string[]
-	chatDisplayedInput?: string
+	chatTopics?: string[]              // pre-truncated topic labels
+	chatTopicIndex?: number            // selected topic in chat-list / chat-prompt
+	chatStreamText?: string            // full text of the selected prompt + reply
+	chatStreamPageIndex?: number       // current page in chat-expanded
+	chatDisplayedInput?: string        // live keystroke echo from /chat/keys WS
 	onChange?: () => void
 }
 
@@ -163,7 +184,9 @@ export class GlassesApp {
 		| 'remote-list'
 		| 'doc-home'
 		| 'blank'
-		| 'chat'
+		| 'chat-nav'
+		| 'chat-input'
+		| 'chat-stream'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -239,7 +262,9 @@ export class GlassesApp {
 		else if (this.state.screen === 'mode-menu') await this.pushModeMenu()
 		else if (this.state.screen === 'remote-list') await this.pushRemoteList()
 		else if (this.state.screen === 'doc-home') await this.pushDocHome()
-		else if (this.state.screen === 'chat') await this.pushChat()
+		else if (this.state.screen === 'chat-list') await this.pushChatList()
+		else if (this.state.screen === 'chat-prompt') await this.pushChatPrompt()
+		else if (this.state.screen === 'chat-expanded') await this.pushChatExpanded()
 		else await this.pushReading()
 		this.notify()
 	}
@@ -376,42 +401,106 @@ export class GlassesApp {
 		}
 	}
 
-	// ── Chat screen ────────────────────────────────────────────────────────────
+	// ── Chat: three-screen architecture ────────────────────────────────────
 	//
-	// Two regions stacked vertically — together they fill the full
-	// screen, no title bar:
-	//   chat text (flex)                    — running conversation
-	//   input region (chat-input-height)    — live keystroke echo from
-	//                                         the phone's WS feed,
-	//                                         bordered so it reads as
-	//                                         the active input area
+	// chat-list (A)      long-form-shape: pre-truncated topic list (left,
+	//                    nav-styled) + preview of the selected topic
+	//                    (right). Tap → chat-prompt. Double-tap → exit.
 	//
-	// Layout responds to the `chat-input-height` setting on the phone —
-	// changing the slider re-pushes the screen with new region sizes.
-	// Doesn't own the WS — phone-side `useChatKeys` does the I/O and
-	// forwards the echoed text via updateChatInput().
+	// chat-prompt (B)    split: stream container (top, the selected
+	//                    prompt's content + future response) + input
+	//                    region (bottom, live keystroke echo from the
+	//                    phone's WS feed). The input region is the
+	//                    only event-capturing container — single tap
+	//                    fires the phone-side send handler, double tap
+	//                    → chat-expanded. Bottom-region height is the
+	//                    chat-input-height layout knob.
+	//
+	// chat-expanded (C)  full-screen stream with paging (same shape as
+	//                    reading view). Single tap → back to chat-prompt
+	//                    (input region restored, phone-side draft
+	//                    preserved). Double tap → back to chat-list.
+	//                    Scroll → page through the content.
+	//
+	// Phone is the source of truth — topic strings arrive pre-truncated
+	// using the same layout knobs (`getTopicChars`/`getTopicSplit`) the
+	// overview nav uses, so glasses just render verbatim. Stream content
+	// arrives in full and is paged on the glasses side using
+	// STARTUP_TEXT_BYTES (matching the reading view's contract).
 
-	private async pushChat() {
+	private async pushChatList() {
+		if (this.rendering) return false
+		this.rendering = true
+		const split = getTopicSplit()
+		const topics = this.state.chatTopics ?? []
+		const idx = Math.max(0, Math.min(this.state.chatTopicIndex ?? 0, Math.max(0, topics.length - 1)))
+		this.state.chatTopicIndex = idx
+		const navText = formatChatNav(topics, idx)
+		const previewSrc = this.state.chatStreamText ?? ''
+		const previewBody = truncBytes(previewSrc, STARTUP_TEXT_BYTES)
+		const nav = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: 0,
+			width: split - OVW_GAP,
+			height: H,
+			borderWidth: 1,
+			borderColor: 8,
+			borderRadius: 12,
+			paddingLength: 4,
+			containerID: CHAT_NAV_ID,
+			containerName: 'chat-nav',
+			isEventCapture: 0,
+			content: navText || '(no prompts yet)',
+		})
+		const preview = new TextContainerProperty({
+			xPosition: split + OVW_GAP,
+			yPosition: 0,
+			width: W - split - OVW_GAP,
+			height: H,
+			borderWidth: 0,
+			borderColor: 5,
+			borderRadius: 0,
+			paddingLength: 4,
+			containerID: CHAT_PREVIEW_ID,
+			containerName: 'chat-preview',
+			isEventCapture: 1,
+			content: previewBody || '(empty)',
+		})
+		try {
+			const ok = await this.renderPage('chat-list', {
+				containerTotalNum: 2,
+				textObject: [nav, preview],
+			})
+			if (!ok) return false
+			this.state.screen = 'chat-list'
+			this.activeContainerName = 'chat-nav'
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	private async pushChatPrompt() {
 		if (this.rendering) return false
 		this.rendering = true
 		const inputHeight = getChatInputHeight()
-		const historyHeight = Math.max(40, H - inputHeight)
+		const streamHeight = Math.max(40, H - inputHeight)
 		const inputTop = H - inputHeight
-		const historyText = formatChatHistory(this.state.chatHistoryPrompts ?? [])
+		const streamText = truncBytes(this.state.chatStreamText ?? '', STARTUP_TEXT_BYTES)
 		const inputText = this.state.chatDisplayedInput ?? ''
-		const history = new TextContainerProperty({
+		const stream = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
 			width: W,
-			height: historyHeight,
+			height: streamHeight,
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 6,
-			containerID: CHAT_HISTORY_ID,
-			containerName: 'chat-history',
-			isEventCapture: 1,
-			content: historyText || '(no messages yet — type on the phone)',
+			containerID: CHAT_STREAM_ID,
+			containerName: 'chat-stream',
+			isEventCapture: 0,
+			content: streamText || '(no content yet)',
 		})
 		const input = new TextContainerProperty({
 			xPosition: 0,
@@ -423,50 +512,142 @@ export class GlassesApp {
 			borderRadius: 8,
 			paddingLength: 6,
 			containerID: CHAT_INPUT_ID,
-			containerName: 'chat',
+			containerName: 'chat-input',
 			isEventCapture: 1,
 			content: inputText || ' ',
 		})
 		try {
-			const ok = await this.renderPage('chat', {
+			const ok = await this.renderPage('chat-prompt', {
 				containerTotalNum: 2,
-				textObject: [history, input],
+				textObject: [stream, input],
 			})
 			if (!ok) return false
-			this.state.screen = 'chat'
-			this.activeContainerName = 'chat'
+			this.state.screen = 'chat-prompt'
+			this.activeContainerName = 'chat-input'
 			return true
 		} finally {
 			this.rendering = false
 		}
 	}
 
-	// Phone-side controller flips the glasses to the chat screen and
-	// seeds the title + history. The phone's useChatKeys hook then
-	// streams keystroke echoes via updateChatInput() and full session
-	// snapshots (after a commit) via setChatHistory().
-	async enterChat(opts: {
-		title: string
-		historyPrompts: string[]
+	private async pushChatExpanded() {
+		if (this.rendering) return false
+		this.rendering = true
+		const fullText = this.state.chatStreamText ?? ''
+		const pages = paginateBytes(fullText, STARTUP_TEXT_BYTES)
+		const idx = Math.max(0, Math.min(this.state.chatStreamPageIndex ?? 0, pages.length - 1))
+		this.state.chatStreamPageIndex = idx
+		const pageText = pages[idx] ?? '(empty)'
+		const stream = new TextContainerProperty({
+			xPosition: 0,
+			yPosition: 0,
+			width: W,
+			height: H,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 6,
+			containerID: CHAT_STREAM_ID,
+			containerName: 'chat-stream',
+			isEventCapture: 1,
+			content: pageText || '(empty)',
+		})
+		try {
+			const ok = await this.renderPage('chat-expanded', {
+				containerTotalNum: 1,
+				textObject: [stream],
+			})
+			if (!ok) return false
+			this.state.screen = 'chat-expanded'
+			this.activeContainerName = 'chat-stream'
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	// Public API — phone-side ChatDetailPane drives these.
+
+	async enterChatList(opts: {
+		title?: string
+		topics: string[]
+		selectedIndex: number
+		streamText: string
 	}): Promise<void> {
 		this.state.chatTitle = opts.title
-		this.state.chatHistoryPrompts = opts.historyPrompts
+		this.state.chatTopics = opts.topics
+		this.state.chatTopicIndex = opts.selectedIndex
+		this.state.chatStreamText = opts.streamText
+		this.state.chatStreamPageIndex = 0
 		this.state.chatDisplayedInput = ''
-		await this.pushChat()
+		await this.pushChatList()
 		this.notify()
 	}
 
-	// Live update of the input region's text. Avoids re-pushing the
-	// whole screen — only the input container's content changes.
+	async enterChatPrompt(opts: {
+		title?: string
+		topics?: string[]
+		selectedIndex?: number
+		streamText: string
+	}): Promise<void> {
+		this.state.chatTitle = opts.title
+		if (opts.topics != null) this.state.chatTopics = opts.topics
+		if (opts.selectedIndex != null) this.state.chatTopicIndex = opts.selectedIndex
+		this.state.chatStreamText = opts.streamText
+		this.state.chatStreamPageIndex = 0
+		await this.pushChatPrompt()
+		this.notify()
+	}
+
+	async setChatTopics(opts: {
+		topics: string[]
+		selectedIndex: number
+		streamText: string
+	}): Promise<void> {
+		this.state.chatTopics = opts.topics
+		this.state.chatTopicIndex = opts.selectedIndex
+		this.state.chatStreamText = opts.streamText
+		this.state.chatStreamPageIndex = 0
+		if (
+			this.state.screen === 'chat-list' ||
+			this.state.screen === 'chat-prompt' ||
+			this.state.screen === 'chat-expanded'
+		) {
+			await this.renderCurrent()
+			this.notify()
+		}
+	}
+
+	async setChatStream(streamText: string): Promise<void> {
+		this.state.chatStreamText = streamText
+		this.state.chatStreamPageIndex = 0
+		if (
+			this.state.screen === 'chat-list' ||
+			this.state.screen === 'chat-prompt' ||
+			this.state.screen === 'chat-expanded'
+		) {
+			await this.renderCurrent()
+			this.notify()
+		}
+	}
+
+	// Live update of the input region's text. Cheap incremental
+	// upgrade — only the chat-input container is mutated. Only meaningful
+	// on chat-prompt; on chat-expanded the input region isn't rendered.
 	async updateChatInput(text: string): Promise<void> {
-		if (this.state.screen !== 'chat') return
+		if (this.state.screen !== 'chat-prompt') {
+			// Still keep state in sync so returning to chat-prompt shows
+			// whatever the phone last sent.
+			this.state.chatDisplayedInput = text
+			return
+		}
 		this.state.chatDisplayedInput = text
 		const content = text || ' '
 		try {
 			await this.bridge.textContainerUpgrade(
 				new TextContainerUpgrade({
 					containerID: CHAT_INPUT_ID,
-					containerName: 'chat',
+					containerName: 'chat-input',
 					contentOffset: 0,
 					contentLength: content.length,
 					content,
@@ -477,26 +658,86 @@ export class GlassesApp {
 		}
 	}
 
-	// Re-seed the history pane (after a commit). Cheap full re-push
-	// — committing happens at human pace, not 60 fps.
-	async setChatHistory(prompts: string[]): Promise<void> {
-		this.state.chatHistoryPrompts = prompts
-		if (this.state.screen === 'chat') {
-			await this.pushChat()
-			this.notify()
+	// Phone wires a callback for the send action since phone holds the
+	// draft string buffer. Glasses-side single tap on the chat-prompt
+	// input region invokes this.
+	private chatSendHandler: (() => void) | null = null
+	setChatSendHandler(h: (() => void) | null): void {
+		this.chatSendHandler = h
+	}
+
+	// Gesture handlers per screen.
+
+	private handleChatListInput(et: OsEventTypeList) {
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			this.exitChat()
+			return
+		}
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			void this.pushChatPrompt().then(() => this.notify())
+			return
+		}
+		// Scroll on the preview — page through the selected topic's
+		// stream content while still on the chat-list view. Cheap UX
+		// win without leaving A.
+		if (et === OsEventTypeList.SCROLL_TOP_EVENT || et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+			const topics = this.state.chatTopics ?? []
+			if (topics.length === 0) return
+			const cur = this.state.chatTopicIndex ?? 0
+			const next = et === OsEventTypeList.SCROLL_TOP_EVENT ? cur - 1 : cur + 1
+			const clamped = Math.max(0, Math.min(next, topics.length - 1))
+			if (clamped !== cur) {
+				this.state.chatTopicIndex = clamped
+				// Phone owns streamText for the newly-selected topic; ask
+				// it via the existing notify() callback chain. The phone's
+				// useEffect on chatTopicIndex will call setChatStream.
+				this.notify()
+				void this.pushChatList()
+			}
 		}
 	}
 
-	// Glasses tap on the input region exits chat back to home. v1
-	// vocabulary is intentionally minimal — typing happens on the
-	// phone, glasses just display.
-	private handleChatInput(et: OsEventTypeList) {
-		if (et === OsEventTypeList.CLICK_EVENT || et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			this.state.chatTitle = undefined
-			this.state.chatHistoryPrompts = undefined
-			this.state.chatDisplayedInput = undefined
-			void this.pushHome(true).then(() => this.notify())
+	private handleChatPromptInput(et: OsEventTypeList) {
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			if (this.chatSendHandler) this.chatSendHandler()
+			return
 		}
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			void this.pushChatExpanded().then(() => this.notify())
+			return
+		}
+	}
+
+	private handleChatExpandedInput(et: OsEventTypeList) {
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			void this.pushChatPrompt().then(() => this.notify())
+			return
+		}
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			void this.pushChatList().then(() => this.notify())
+			return
+		}
+		if (et === OsEventTypeList.SCROLL_TOP_EVENT || et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+			const fullText = this.state.chatStreamText ?? ''
+			const pages = paginateBytes(fullText, STARTUP_TEXT_BYTES)
+			const cur = this.state.chatStreamPageIndex ?? 0
+			const next = et === OsEventTypeList.SCROLL_TOP_EVENT ? cur - 1 : cur + 1
+			const clamped = Math.max(0, Math.min(next, pages.length - 1))
+			if (clamped !== cur) {
+				this.state.chatStreamPageIndex = clamped
+				void this.pushChatExpanded().then(() => this.notify())
+			}
+		}
+	}
+
+	private exitChat() {
+		this.state.chatTitle = undefined
+		this.state.chatTopics = undefined
+		this.state.chatTopicIndex = undefined
+		this.state.chatStreamText = undefined
+		this.state.chatStreamPageIndex = undefined
+		this.state.chatDisplayedInput = undefined
+		void this.pushHome(true).then(() => this.notify())
 	}
 
 	private async pushReading() {
@@ -1657,8 +1898,19 @@ export class GlassesApp {
 			this.handleQaDetailInput(et)
 			return
 		}
-		if (this.state.screen === 'chat') {
-			this.handleChatInput(et)
+		if (this.state.screen === 'chat-list') {
+			// chat-list: only the preview pane is event-capturing; nav
+			// list scrolls/clicks come through handleList.
+			this.handleChatListInput(et)
+			return
+		}
+		if (this.state.screen === 'chat-prompt') {
+			// chat-prompt: only the input region is event-capturing.
+			this.handleChatPromptInput(et)
+			return
+		}
+		if (this.state.screen === 'chat-expanded') {
+			this.handleChatExpandedInput(et)
 			return
 		}
 		if (this.state.screen !== 'reading') return
@@ -1766,6 +2018,21 @@ export class GlassesApp {
 			return
 		}
 
+		// Chat screens — scroll events on chat-list (preview pane scrolling)
+		// and chat-expanded (page through stream content) come through as
+		// system events, same shape as the list screens above.
+		if (
+			(this.state.screen === 'chat-list' ||
+				this.state.screen === 'chat-expanded') &&
+			(et === OsEventTypeList.SCROLL_TOP_EVENT ||
+				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
+				et === OsEventTypeList.CLICK_EVENT)
+		) {
+			if (this.state.screen === 'chat-list') this.handleChatListInput(et)
+			else this.handleChatExpandedInput(et)
+			return
+		}
+
 		if (et !== OsEventTypeList.DOUBLE_CLICK_EVENT) return
 
 		console.debug('[nav:sys-double-click]', {
@@ -1792,10 +2059,16 @@ export class GlassesApp {
 			void this.pushBlank().then(() => this.notify())
 			return
 		}
-		if (this.state.screen === 'chat') {
-			// Chat screen exits back to home on tap (single or double).
-			// Route the system-level double-tap there too.
-			this.handleChatInput(et)
+		if (this.state.screen === 'chat-list') {
+			this.handleChatListInput(et)
+			return
+		}
+		if (this.state.screen === 'chat-prompt') {
+			this.handleChatPromptInput(et)
+			return
+		}
+		if (this.state.screen === 'chat-expanded') {
+			this.handleChatExpandedInput(et)
 			return
 		}
 		if (this.state.screen === 'remote-list') {
@@ -1854,26 +2127,52 @@ export class GlassesApp {
 	}
 }
 
+// Render the topic-list nav for chat-list. Topic strings arrive
+// pre-truncated from the phone (which uses the same getTopicChars
+// budget the overview nav uses), so we just decorate the selected
+// row with a leading marker and stack them. Mirrors the visual
+// shape of overviewNavText so the user reads chat-list the same
+// way they read the overview screen.
+function formatChatNav(topics: string[], selectedIdx: number): string {
+	if (topics.length === 0) return ''
+	return topics
+		.map((t, i) => (i === selectedIdx ? `▸ ${t}` : `  ${t}`))
+		.join('\n')
+}
+
+// Split a long stream of text into pages of at most `bytesPerPage`,
+// breaking on whitespace where possible so words don't split across
+// pages. Used by chat-expanded so the user can scroll through a
+// long prompt + reply without exceeding the SDK's 999-byte upgrade
+// budget on a single container content. Always returns at least one
+// page (even if empty) so callers can index pages[0] safely.
+function paginateBytes(text: string, bytesPerPage: number): string[] {
+	if (!text) return ['']
+	const pages: string[] = []
+	let remaining = text
+	while (remaining.length > 0) {
+		const page = truncBytes(remaining, bytesPerPage)
+		if (page.length >= remaining.length) {
+			pages.push(page)
+			break
+		}
+		// Try to back off to the last whitespace inside the page so we
+		// don't split a word. If the page has no whitespace at all,
+		// fall back to the byte-cut.
+		let cut = page.length
+		const ws = page.lastIndexOf(' ')
+		if (ws > Math.floor(page.length * 0.6)) cut = ws
+		pages.push(remaining.slice(0, cut))
+		remaining = remaining.slice(cut).replace(/^\s+/, '')
+	}
+	return pages.length > 0 ? pages : ['']
+}
+
 // Soft-hide status row: 24-h time on the left, battery icon + percent
 // on the right, hand-padded to space them apart. The G2 SDK renders
 // the proportional font so exact column alignment isn't possible —
 // 28 spaces of separation lands the battery near the right edge at
 // the default container width without clipping.
-// Render the running conversation as flowing text — each committed
-// prompt prefixed with "> " on its own line, blank line between them
-// for readability. Newest at the bottom so the user's eye sits near
-// the input region underneath. Truncated to a comfortable line width
-// (proportional font; 60 chars ~ default-screen width).
-function formatChatHistory(prompts: string[]): string {
-	if (prompts.length === 0) return ''
-	const cleaned = prompts
-		.map((p) => sanitize(p).replace(/\s+/g, ' ').trim())
-		.filter((p) => p.length > 0)
-	return cleaned
-		.slice(-8)
-		.map((p) => `> ${trunc(p, 60)}`)
-		.join('\n\n')
-}
 
 function formatBlankStatus(batteryLevel: number | undefined): string {
 	const time = new Date().toLocaleTimeString([], {
