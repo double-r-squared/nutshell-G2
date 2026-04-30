@@ -41,6 +41,7 @@ import {
 	type ProjectSummary,
 } from '../client/doc-session'
 import { byteLength, truncBytes, trunc, sanitize } from './text-utils'
+import { formatRelative } from '../format'
 import {
 	ASK_ANSWER_BYTES,
 	ASK_MIN_RECORDING_MS,
@@ -666,8 +667,18 @@ export class GlassesApp {
 			sessionCount: sessions.length,
 			selectedIdx: this.state.chatSessionsIndex ?? 0,
 		})
+		// `<stamp> · <title>` matches the notes-list shape so users
+		// read the two surfaces the same way. STAMP_COL=10 accounts
+		// for "12h ago", "yesterday", etc. (longest typical output);
+		// titles get the remaining budget.
+		const STAMP_COL = 10
 		const labels = sessions.length > 0
-			? sessions.map((s) => `  ${trunc(sanitize(s.title), ITEM_NAME_MAX)}`)
+			? sessions.map((s) => {
+				const stamp = formatRelative(s.lastActiveAt ?? s.createdAt)
+				const budget = Math.max(8, ITEM_NAME_MAX - STAMP_COL - 3)
+				const title = trunc(sanitize(s.title), budget)
+				return `${stamp.padEnd(STAMP_COL)} · ${title}`
+			})
 			: ['  (no chat sessions yet)']
 		const idx = Math.max(0, Math.min(
 			this.state.chatSessionsIndex ?? 0,
