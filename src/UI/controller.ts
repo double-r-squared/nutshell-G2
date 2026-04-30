@@ -419,7 +419,12 @@ export class GlassesApp {
 			itemContainer: new ListItemContainerProperty({
 				itemCount: labels.length,
 				itemWidth: W - 8,
-				isItemSelectBorderEn: 0,
+				// 1 enables the SDK's per-item layout & selection styling.
+				// At 0 only the active row was rendering on hardware —
+				// matches mode-menu / home / qa-bank, all of which set 1.
+				// The `> ` marker on the label plus the SDK's selection
+				// border are complementary, not competing cues.
+				isItemSelectBorderEn: 1,
 				itemName: labels,
 			}),
 		})
@@ -974,10 +979,18 @@ export class GlassesApp {
 	// Root-menu list handler. menuTarget is the single source of
 	// truth — scroll mutates it (SCROLL_TOP → 'chat', SCROLL_BOTTOM
 	// → 'notes', clamped at the ends), click navigates to whatever it
-	// points at. Idx from the SDK is intentionally ignored; on a
-	// 2-item list it was reporting values that didn't match the
-	// user's intent and routing chat taps into the notes branch.
+	// points at, double-click closes the app. Idx from the SDK is
+	// intentionally ignored; on a 2-item list it was reporting values
+	// that didn't match the user's intent.
 	private handleMenuList(et: OsEventTypeList, _idx: number | undefined) {
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			// Double-tap on the root menu exits the app, per
+			// shutDownPageContainer(0) in the Even Hub SDK. Restores
+			// the original gesture vocabulary; the soft-hide overlay
+			// IS the root menu now, so there's nothing to hide.
+			void this.bridge.shutDownPageContainer(0)
+			return
+		}
 		if (et === OsEventTypeList.SCROLL_TOP_EVENT) {
 			if (this.state.menuTarget !== 'chat') {
 				this.state.menuTarget = 'chat'
@@ -2281,7 +2294,8 @@ export class GlassesApp {
 			if (
 				et === OsEventTypeList.SCROLL_TOP_EVENT ||
 				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
-				et === OsEventTypeList.CLICK_EVENT
+				et === OsEventTypeList.CLICK_EVENT ||
+				et === OsEventTypeList.DOUBLE_CLICK_EVENT
 			) {
 				this.handleMenuList(et, undefined)
 			}
