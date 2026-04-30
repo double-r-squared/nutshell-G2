@@ -53,13 +53,11 @@ export const CHAT_NAV_ID = 14         // topic list (left) on chat-list
 export const CHAT_PREVIEW_ID = 15     // preview (right) on chat-list
 export const CHAT_STREAM_ID = 16      // selected-prompt body — chat-prompt + chat-expanded
 export const CHAT_INPUT_ID = 17       // bordered input region — chat-prompt only
-// Soft-hide overlay nav tabs — [time | chat | notes] in the top 40 px.
-// IDs sit outside the chat-surface range so they don't collide with
-// CHAT_NAV_ID / CHAT_PREVIEW_ID (an earlier attempt that put them at
-// BLANK_ID + 1/+2 silently broke pushBlank because of the overlap).
-export const BLANK_CHAT_ID = 18
-export const BLANK_NOTES_ID = 19
-export const BLANK_TAP_ID = 20
+// Soft-hide overlay nav menu — single list with two items (chat,
+// notes) under the time. Standard list-screen pattern (mirrors home,
+// mode-menu, qa-bank) so the SDK manages scroll-to-select + tap-to-
+// click and auto-bolds the highlighted row.
+export const BLANK_MENU_LIST_ID = 18
 // Glasses-side chat-sessions picker — shown when "chat" is selected in
 // the blank menu and tapped. Phone-side sessions singleton drives the
 // list contents.

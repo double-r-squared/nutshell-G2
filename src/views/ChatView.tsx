@@ -515,7 +515,7 @@ function KnobsRow({ glassesApp }: { glassesApp: { repush: () => Promise<void> } 
 	)
 
 	return (
-		<div className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-2 border-b border-border text-[11px] text-text-dim">
+		<div className="flex flex-col gap-1.5 px-4 py-2 border-b border-border text-[11px] text-text-dim">
 			<KnobSlider
 				label="input h"
 				value={inputH}

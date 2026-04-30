@@ -45,10 +45,8 @@ import {
 	ASK_ANSWER_BYTES,
 	ASK_MIN_RECORDING_MS,
 	ASK_TEXT_ID,
-	BLANK_CHAT_ID,
 	BLANK_ID,
-	BLANK_NOTES_ID,
-	BLANK_TAP_ID,
+	BLANK_MENU_LIST_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
 	CHAT_INPUT_ID,
@@ -220,6 +218,7 @@ export class GlassesApp {
 		| 'chat-input'
 		| 'chat-stream'
 		| 'chat-sessions'
+		| 'blank-menu'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -371,12 +370,10 @@ export class GlassesApp {
 		if (this.rendering) return false
 		this.rendering = true
 		const status = formatBlankStatus(this.state.batteryLevel)
-		const colW = Math.floor(W / 3)
-		const target: 'chat' | 'notes' = this.state.blankNavTarget ?? 'chat'
 		const time = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
-			width: colW,
+			width: W,
 			height: 40,
 			borderWidth: 0,
 			borderColor: 0,
@@ -387,85 +384,36 @@ export class GlassesApp {
 			isEventCapture: 0,
 			content: status,
 		})
-		// chat / notes are each a single-item ListContainer. Only the
-		// selected target captures events — the SDK's list rendering
-		// then bolds the captured list's item, which is the visual
-		// affordance for the active selection (no border, per spec).
-		// Scroll on either fires sysEvent SCROLL → toggleBlankTarget;
-		// click on the captured one fires listEvent CLICK → navigate.
-		// chat / notes labels — single-item ListContainers so the SDK's
-		// list-item rendering applies (the user's "built-in bold for the
-		// selected one" model). Both stay non-capturing — making the
-		// active one isEventCapture=1 fired phantom CLICK events on
-		// render (the list-event normalizer turns any event with a
-		// containerName/index into a CLICK), which immediately routed
-		// through handleList → navigateBlankTarget and the user could
-		// never actually see the menu. Visual selection state is
-		// communicated via isItemSelectBorderEn=1 on the active list
-		// only — the SDK's selection styling kicks in there even
-		// without capture, and we can iterate to a marker if it's not
-		// strong enough on hardware. Clicks are captured by the bottom
-		// tap surface, which routes to navigateBlankTarget.
-		const chatList = new ListContainerProperty({
-			xPosition: colW,
-			yPosition: 0,
-			width: colW,
-			height: 40,
-			borderWidth: 0,
-			borderColor: 0,
-			borderRadius: 0,
-			paddingLength: 4,
-			containerID: BLANK_CHAT_ID,
-			containerName: 'blank-chat',
-			isEventCapture: 0,
-			itemContainer: new ListItemContainerProperty({
-				itemCount: 1,
-				itemWidth: colW - 8,
-				isItemSelectBorderEn: target === 'chat' ? 1 : 0,
-				itemName: ['chat'],
-			}),
-		})
-		const notesList = new ListContainerProperty({
-			xPosition: colW * 2,
-			yPosition: 0,
-			width: W - colW * 2,
-			height: 40,
-			borderWidth: 0,
-			borderColor: 0,
-			borderRadius: 0,
-			paddingLength: 4,
-			containerID: BLANK_NOTES_ID,
-			containerName: 'blank-notes',
-			isEventCapture: 0,
-			itemContainer: new ListItemContainerProperty({
-				itemCount: 1,
-				itemWidth: W - colW * 2 - 8,
-				isItemSelectBorderEn: target === 'notes' ? 1 : 0,
-				itemName: ['notes'],
-			}),
-		})
-		const tap = new TextContainerProperty({
+		// One list, two items. Same shape as home/mode-menu/qa-bank —
+		// the SDK manages scroll-to-select + tap-to-click and bolds the
+		// highlighted row. Standard pattern, no phantom-event surprises.
+		const menu = new ListContainerProperty({
 			xPosition: 0,
 			yPosition: 40,
 			width: W,
 			height: H - 40,
 			borderWidth: 0,
-			borderColor: 0,
+			borderColor: 5,
 			borderRadius: 0,
-			paddingLength: 0,
-			containerID: BLANK_TAP_ID,
-			containerName: 'blank',
+			paddingLength: 4,
+			containerID: BLANK_MENU_LIST_ID,
+			containerName: 'blank-menu',
 			isEventCapture: 1,
-			content: '',
+			itemContainer: new ListItemContainerProperty({
+				itemCount: BLANK_MENU_LABELS.length,
+				itemWidth: W - 8,
+				isItemSelectBorderEn: 1,
+				itemName: BLANK_MENU_LABELS,
+			}),
 		})
 		try {
 			const ok = await this.renderPage('home', {
-				containerTotalNum: 4,
-				textObject: [time, tap],
-				listObject: [chatList, notesList],
+				containerTotalNum: 2,
+				textObject: [time],
+				listObject: [menu],
 			})
 			if (!ok) return false
-			this.activeContainerName = 'blank'
+			this.activeContainerName = 'blank-menu'
 			this.startBlankTick()
 			return true
 		} finally {
@@ -991,32 +939,36 @@ export class GlassesApp {
 		}
 	}
 
-	// Toggle the blank menu's selected target between chat / notes and
-	// re-render. Switching capture between the two single-item list
-	// containers is what bolds the active item via the SDK's list
-	// rendering. No actual navigation here — the user taps to enter.
-	private toggleBlankTarget() {
-		if (!this.state.uiHidden) return
-		const cur = this.state.blankNavTarget ?? 'chat'
-		this.state.blankNavTarget = cur === 'chat' ? 'notes' : 'chat'
-		void this.pushBlank().then(() => this.notify())
-	}
-
-	// Tap on a captured blank-menu list (or anywhere on the bottom tap
-	// surface) navigates to the currently-selected target. Chat goes
-	// through chat-sessions first; notes goes straight to home.
-	private navigateBlankTarget() {
-		if (!this.state.uiHidden) return
-		const target = this.state.blankNavTarget ?? 'chat'
-		this.state.uiHidden = false
-		this.stopBlankTick()
-		if (target === 'notes') {
-			void this.pushHome(true).then(() => this.notify())
+	// Blank-menu list handler. SCROLL changes the highlighted item (the
+	// SDK manages selection internally — we just track via blankNavTarget
+	// for the sysEvent fallback path). CLICK navigates. Item 0 = chat
+	// → chat-sessions picker; item 1 = notes → home.
+	private handleBlankMenuList(et: OsEventTypeList, idx: number | undefined) {
+		const cur = this.state.blankNavTarget === 'notes' ? 1 : 0
+		const nextIndex = this.resolveTargetIndex(et, idx, cur, BLANK_MENU_LABELS.length)
+		if (
+			et === OsEventTypeList.SCROLL_TOP_EVENT ||
+			et === OsEventTypeList.SCROLL_BOTTOM_EVENT
+		) {
+			if (nextIndex >= 0) {
+				this.state.blankNavTarget = nextIndex === 0 ? 'chat' : 'notes'
+				this.notify()
+			}
 			return
 		}
-		// Chat → sessions picker first. The user picks a session there;
-		// only then do we land on chat-list with that session's data.
-		void this.pushChatSessions().then(() => this.notify())
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			const targetIndex = nextIndex >= 0 ? nextIndex : cur
+			const target: 'chat' | 'notes' = targetIndex === 0 ? 'chat' : 'notes'
+			this.state.blankNavTarget = target
+			this.state.uiHidden = false
+			this.stopBlankTick()
+			if (target === 'notes') {
+				void this.pushHome(true).then(() => this.notify())
+				return
+			}
+			// Chat → sessions picker first.
+			void this.pushChatSessions().then(() => this.notify())
+		}
 	}
 
 	private exitChat() {
@@ -1754,6 +1706,7 @@ export class GlassesApp {
 	}
 
 	private listCountForScreen() {
+		if (this.state.uiHidden) return BLANK_MENU_LABELS.length
 		if (this.state.screen === 'overview') {
 			return this.currentItem()?.sections.length ?? 0
 		}
@@ -1774,6 +1727,7 @@ export class GlassesApp {
 	}
 
 	private listLabelsForScreen() {
+		if (this.state.uiHidden) return [...BLANK_MENU_LABELS]
 		if (this.state.screen === 'overview') {
 			const item = this.currentItem()
 			return item ? overviewSectionLabels(item) : []
@@ -1879,10 +1833,15 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
-		// While soft-hidden, blank-menu lists are non-capturing — scroll
-		// fires as sysEvent (handleSystem) and click as textEvent on the
-		// bottom tap area (handleText). Drop any stale list event here.
-		if (this.state.uiHidden) return
+		// While soft-hidden, the blank-menu list is the only valid
+		// source. Route its events to handleBlankMenuList; drop anything
+		// else as stale.
+		if (this.state.uiHidden) {
+			if (containerName === 'blank-menu' || containerName === undefined) {
+				this.handleBlankMenuList(et, idx)
+			}
+			return
+		}
 		if (
 			containerName &&
 			this.activeContainerName &&
@@ -2185,17 +2144,10 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
-		// While soft-hidden, the only text-event source is the bottom
-		// tap area (containerName === 'blank'). A tap there navigates
-		// to whichever menu target is currently selected, same as a
-		// click on the active list container. Any other text events
-		// during uiHidden are stale.
-		if (this.state.uiHidden) {
-			if (et === OsEventTypeList.CLICK_EVENT) {
-				this.navigateBlankTarget()
-			}
-			return
-		}
+		// While soft-hidden, the blank-menu list owns events. Any
+		// text-channel event is stale (the menu is a list, no text
+		// containers capture on this screen).
+		if (this.state.uiHidden) return
 		if (this.state.screen === 'overview') {
 			if (containerName && containerName !== 'preview') return
 			this.handleOverviewInput(et)
@@ -2257,20 +2209,17 @@ export class GlassesApp {
 			return
 		}
 
-		// While soft-hidden, route scroll → toggle which tab is selected
-		// (capture-on-active flips between the two list containers,
-		// which is what gives the bolded-item visual). Click navigates
-		// to whichever tab is currently selected.
+		// While soft-hidden, route any sysEvent gesture to the blank menu
+		// list handler (sysEvent doesn't carry idx, so we lean on the
+		// internal blankNavTarget cursor for SCROLL → toggle and on it
+		// again for CLICK → navigate-current-target).
 		if (this.state.uiHidden) {
 			if (
 				et === OsEventTypeList.SCROLL_TOP_EVENT ||
-				et === OsEventTypeList.SCROLL_BOTTOM_EVENT
+				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
+				et === OsEventTypeList.CLICK_EVENT
 			) {
-				this.toggleBlankTarget()
-				return
-			}
-			if (et === OsEventTypeList.CLICK_EVENT) {
-				this.navigateBlankTarget()
+				this.handleBlankMenuList(et, undefined)
 			}
 			return
 		}
@@ -2511,6 +2460,12 @@ function paginateBytes(text: string, bytesPerPage: number): string[] {
 // the proportional font so exact column alignment isn't possible —
 // 28 spaces of separation lands the battery near the right edge at
 // the default container width without clipping.
+
+// Blank-overlay menu items. Index 0 = chat, 1 = notes. The leading
+// double-space matches the indent used by other glass list views
+// (mode-menu, doc-home) so the SDK's selection styling has room to
+// draw without clipping the first character.
+const BLANK_MENU_LABELS: string[] = ['  chat', '  notes']
 
 // Compose the chat-list / chat-expanded body text for a single turn.
 // Mirror of the phone-side ChatDetailPane's streamText useMemo so a

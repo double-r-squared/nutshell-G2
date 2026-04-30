@@ -190,7 +190,9 @@ Conventions below).
 │   │   ├── constants.ts           # screen constants (MAX widths, timeouts,
 │   │   │                          #   container IDs incl. CHAT_NAV_ID,
 │   │   │                          #   CHAT_PREVIEW_ID, CHAT_STREAM_ID,
-│   │   │                          #   CHAT_INPUT_ID, BLANK_ID)
+│   │   │                          #   CHAT_INPUT_ID, BLANK_ID,
+│   │   │                          #   BLANK_MENU_LIST_ID, CHAT_SESSIONS_ID,
+│   │   │                          #   CHAT_SESSIONS_TITLE_ID)
 │   │   └── text-utils.ts          # shared text-clipping helpers
 │   │
 │   ├── client/            # External services (OpenRouter, Nutshell server, etc.)
@@ -308,17 +310,36 @@ containers directly. Screens:
 | `doc-home` | doc-home-view.ts | file/folder browser for a Nutshell server project |
 | `mode-menu` | mode-menu-view.ts | root menu (`📝 Local Notes` / `📡 Doc Servers`). Double-tap soft-hides UI. |
 | `remote-list` | remote-list-view.ts | server list reachable from mode-menu |
-| `chat-list` | controller.ts (inline) | Long-form-shape: pre-truncated topic list (left, marker on selected row) + preview of the selected prompt's full content (right). Same `getTopicSplit` / `getTopicChars` knobs as the overview screen. Single tap → `chat-prompt`; double tap → home. |
+| `chat-list` | controller.ts (inline) | Long-form-shape: pre-truncated topic list (left, marker on selected row) + preview of the selected prompt's full content (right). Same `getTopicSplit` / `getTopicChars` knobs as the overview screen. Single tap → `chat-prompt`; double tap → home. Scroll changes selected prompt — fires `chatTopicChangeHandler` so the phone's `setSelectedIdx` recomputes streamText and pushes it back via `setChatTopics`. |
 | `chat-prompt` | controller.ts (inline) | Split: stream container (top, selected prompt + reply) + bordered input region (bottom, live keystroke echo). Input region is the **only** event-capturing container on this screen — single tap fires the phone-side `chatSendHandler` (commits the textarea draft); double tap → `chat-expanded`. Bottom region height = `chat-input-height` setting. |
-| `chat-expanded` | controller.ts (inline) | Full-screen paged stream (same shape as `reading`). Pages via `paginateBytes(STARTUP_TEXT_BYTES)`. Single tap → `chat-prompt` (input region restored, phone-side draft preserved); double tap → `chat-list`; scroll = page through content. |
+| `chat-expanded` | controller.ts (inline) | Full-screen paged stream (same shape as `reading`). Pages via `paginateBytes(STARTUP_TEXT_BYTES)`. Single tap → `chat-prompt` (input region restored, phone-side draft preserved); double tap → `chat-list`; scroll pages within topic, **and crosses into the next/prev topic at boundaries** — `chatExpandedJumpToLast` flag carries the "land on last page" intent across the async hop when scrolling backward across a boundary. |
+| `chat-sessions` | controller.ts (inline) | Glasses-side session picker. Reached when `chat` is selected on the blank menu and clicked. Lists the phone-side sessions singleton (`getSessions()`). Scroll moves highlight; click loads that session into chat state via `enterSessionFromGlasses` and pushes `chat-list` (or `chat-prompt` for an empty session); double tap → blank menu. |
 
-**Soft-hide overlay.** Independent of the screen field, an `uiHidden`
-flag on AppState routes `renderCurrent()` to `pushBlank()` — a single
-transparent tap target with a slim status row at the top (clock +
-battery from `onDeviceStatusChanged`). 30-second tick re-pushes while
-hidden so the clock stays current. Single tap on the blank surface
-clears the flag and re-renders the underlying screen at the exact
-indices the user left off on.
+**Soft-hide / launch menu (`uiHidden = true`).** The launch surface
+when no specific recent is being opened. AppState's `uiHidden` flag
+routes `renderCurrent()` to `pushBlank()`, which renders:
+
+- A time text container in the top 40 px (24-hour clock, no events).
+- A single `ListContainer` below it with two items (`'  chat'`,
+  `'  notes'`) — `BLANK_MENU_LABELS` at module scope. Standard list-
+  screen shape (mirrors `home`, `mode-menu`, `qa-bank`): the SDK
+  manages scroll-to-select + tap-to-click and bolds the highlighted
+  row. `handleBlankMenuList` routes scroll → tracks `blankNavTarget`,
+  click → navigate (chat → `chat-sessions` picker; notes → home).
+
+A 30-second tick re-pushes while hidden so the clock stays current.
+The screen field underneath is preserved — phone-driven entry points
+(`enterChatList`, `enterChatPrompt`, browser-extension push) clear
+`uiHidden` so the user lands on the requested screen instead of the
+menu.
+
+**Container-ID convention.** Every container has a unique ID across
+*all* screens. IDs in the chat-surface range (CHAT_NAV_ID = 14 …
+CHAT_INPUT_ID = 17) and the soft-hide range (BLANK_ID = 13,
+BLANK_MENU_LIST_ID = 18, CHAT_SESSIONS_ID = 21, …) overlap nothing
+else. Earlier collisions (BLANK_ID + 1/+2 hitting CHAT_NAV_ID
+silently broke `pushBlank`) wasted iterations. New screens should pick
+the next free ID, not arithmetic on an existing one.
 
 **In-flight indicator (cross-cutting).** A small text container at top-right
 appears over any of the screens above whenever an LLM or ingest call is in
