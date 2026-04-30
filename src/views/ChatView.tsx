@@ -299,7 +299,7 @@ function ChatDetailPane({
 		if (!turn) return ''
 		const prompt = sanitize(turn.prompt).trim()
 		const reply = sanitize(turn.reply ?? '').trim()
-		if (prompt && reply) return `> ${prompt}\n\n${reply}`
+		if (prompt && reply) return `> ${prompt}\n\n\n${reply}`
 		if (prompt) return `> ${prompt}`
 		return reply
 	}, [session, selectedIdx])

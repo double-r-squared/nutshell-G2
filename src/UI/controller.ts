@@ -2474,7 +2474,10 @@ function streamTextForTurn(turn: { prompt?: string; reply?: string } | undefined
 	if (!turn) return ''
 	const prompt = sanitize(turn.prompt ?? '').trim()
 	const reply = sanitize(turn.reply ?? '').trim()
-	if (prompt && reply) return `> ${prompt}\n\n${reply}`
+	// Two blank lines between prompt and reply so the user reads the
+	// reply as clearly separate, not a continuation of their own
+	// message. Mirror in ChatView's streamText useMemo on the phone.
+	if (prompt && reply) return `> ${prompt}\n\n\n${reply}`
 	if (prompt) return `> ${prompt}`
 	return reply
 }
