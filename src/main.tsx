@@ -53,12 +53,12 @@ async function main() {
 
 	const state: AppState = {
 		// Default entry point is the blank-overlay menu ([time | chat |
-		// notes]). The underlying screen is still 'home' so a tap on
-		// the restore area lands on the recents list. Browser-extension
+		// notes]). The underlying screen is 'notes' (the recents list)
+		// so a tap on the restore area lands there. Browser-extension
 		// push (recentId) bypasses the menu and jumps straight into the
 		// article's overview, which is the "I clicked a link, take me
 		// to it" intent.
-		screen: recentIdx >= 0 ? 'overview' : 'home',
+		screen: recentIdx >= 0 ? 'overview' : 'notes',
 		items,
 		itemIndex: recentIdx >= 0 ? recentIdx : 0,
 		sectionIndex: 0,

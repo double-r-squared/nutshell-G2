@@ -1,8 +1,8 @@
 export const W = 576
 export const H = 288
 
-export const HOME_LIST_ID = 1
-export const HOME_TITLE_ID = 5
+export const NOTES_LIST_ID = 1
+export const NOTES_TITLE_ID = 5
 export const OVW_NAV_ID = 2
 export const OVW_PREVIEW_ID = 3
 export const READ_TEXT_ID = 4
@@ -28,7 +28,10 @@ export const READING_PAGE_BYTES = 999
 
 export const ASK_MIN_RECORDING_MS = 1000
 
-export const HOME_TITLE_H = 40
+// Generic title-bar height shared by every titled screen (notes,
+// mode-menu, doc-home, remote-list, chat-sessions). Not specific to
+// any one screen — kept at module scope as a layout constant.
+export const TITLE_BAR_H = 40
 
 export const MODE_MENU_LIST_ID = 9
 export const REMOTE_LIST_ID = 10

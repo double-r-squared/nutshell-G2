@@ -6,7 +6,7 @@ import {
 import type { DocListEntry } from '../client/doc-list'
 import { getIndentMode } from '../client/glasses-layout'
 import { sanitize, trunc } from './text-utils'
-import { W, H, HOME_TITLE_H, DOC_HOME_LIST_ID, DOC_HOME_LABEL_MAX } from './constants'
+import { W, H, TITLE_BAR_H, DOC_HOME_LIST_ID, DOC_HOME_LABEL_MAX } from './constants'
 
 export function docHomeLabels(entries: DocListEntry[]): string[] {
 	if (entries.length === 0) return ['(no files)']
@@ -31,7 +31,7 @@ export function docHomeTitle(text: string): TextContainerProperty {
 		xPosition: 0,
 		yPosition: 0,
 		width: W,
-		height: HOME_TITLE_H,
+		height: TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 0,
 		borderRadius: 0,
@@ -46,9 +46,9 @@ export function docHomeList(entries: DocListEntry[]): ListContainerProperty {
 	const names = docHomeLabels(entries)
 	return new ListContainerProperty({
 		xPosition: 0,
-		yPosition: HOME_TITLE_H,
+		yPosition: TITLE_BAR_H,
 		width: W,
-		height: H - HOME_TITLE_H,
+		height: H - TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 5,
 		borderRadius: 0,

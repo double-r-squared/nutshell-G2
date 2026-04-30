@@ -6,7 +6,7 @@ import {
 import type { ServerEntry } from '../types'
 import type { DocSessionState } from '../client/doc-session'
 import { sanitize, trunc } from './text-utils'
-import { W, H, HOME_TITLE_H, REMOTE_LIST_ID, REMOTE_LABEL_MAX } from './constants'
+import { W, H, TITLE_BAR_H, REMOTE_LIST_ID, REMOTE_LABEL_MAX } from './constants'
 
 export function remoteListLabels(
 	servers: ServerEntry[],
@@ -30,7 +30,7 @@ export function remoteListTitle(): TextContainerProperty {
 		xPosition: 0,
 		yPosition: 0,
 		width: W,
-		height: HOME_TITLE_H,
+		height: TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 0,
 		borderRadius: 0,
@@ -48,9 +48,9 @@ export function remoteList(
 	const names = remoteListLabels(servers, sessions)
 	return new ListContainerProperty({
 		xPosition: 0,
-		yPosition: HOME_TITLE_H,
+		yPosition: TITLE_BAR_H,
 		width: W,
-		height: H - HOME_TITLE_H,
+		height: H - TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 5,
 		borderRadius: 0,

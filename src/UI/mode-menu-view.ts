@@ -3,7 +3,7 @@ import {
 	ListItemContainerProperty,
 	TextContainerProperty,
 } from '@evenrealities/even_hub_sdk'
-import { W, H, HOME_TITLE_H, MODE_MENU_LIST_ID } from './constants'
+import { W, H, TITLE_BAR_H, MODE_MENU_LIST_ID } from './constants'
 
 export const MODE_MENU_DOC = 1
 
@@ -18,7 +18,7 @@ export function modeMenuTitle(): TextContainerProperty {
 		xPosition: 0,
 		yPosition: 0,
 		width: W,
-		height: HOME_TITLE_H,
+		height: TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 0,
 		borderRadius: 0,
@@ -32,9 +32,9 @@ export function modeMenuTitle(): TextContainerProperty {
 export function modeMenuList(): ListContainerProperty {
 	return new ListContainerProperty({
 		xPosition: 0,
-		yPosition: HOME_TITLE_H,
+		yPosition: TITLE_BAR_H,
 		width: W,
-		height: H - HOME_TITLE_H,
+		height: H - TITLE_BAR_H,
 		borderWidth: 0,
 		borderColor: 5,
 		borderRadius: 0,

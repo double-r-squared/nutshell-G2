@@ -56,7 +56,7 @@ import {
 	CHAT_SESSIONS_TITLE_ID,
 	CHAT_STREAM_ID,
 	H,
-	HOME_TITLE_H,
+	TITLE_BAR_H,
 	ITEM_NAME_MAX,
 	OVW_GAP,
 	OVW_NAV_ID,
@@ -75,7 +75,7 @@ import {
 import { getSessions, markSessionActive } from '../state/sessions'
 import type { Session } from '../types'
 import { busyIndicator, glyphFor, type BusyProvider, type BusyState } from './busy-indicator'
-import { homeList, homeListLabels, homeTitle } from './recent-view'
+import { notesList, notesListLabels, notesTitle } from './notes-view'
 import {
 	overviewNav,
 	overviewNavText,
@@ -110,7 +110,7 @@ import {
 import { folderLabel } from '../client/doc-list'
 
 export type Screen =
-	| 'home'
+	| 'notes'
 	| 'overview'
 	| 'reading'
 	| 'ask'
@@ -205,7 +205,7 @@ export class GlassesApp {
 	private started = false
 	private rendering = false
 	private activeContainerName:
-		| 'home'
+		| 'notes'
 		| 'sections'
 		| 'reading'
 		| 'preview'
@@ -304,7 +304,7 @@ export class GlassesApp {
 			await this.pushMenu()
 			return
 		}
-		if (this.state.screen === 'home') await this.pushHome()
+		if (this.state.screen === 'notes') await this.pushNotes()
 		else if (this.state.screen === 'overview') await this.pushOverview()
 		else if (this.state.screen === 'ask') await this.pushAsk()
 		else if (this.state.screen === 'qa-bank') await this.pushQaBankList()
@@ -322,35 +322,35 @@ export class GlassesApp {
 
 	// Flat list of projects across every connected server. One row per project
 	// is appended to the home list.
-	private homeProjects(): ProjectSummary[] {
+	private notesProjects(): ProjectSummary[] {
 		return listAllProjects()
 	}
 
-	private homeProjectLabels(): string[] {
-		return this.homeProjects().map((p) => {
+	private notesProjectLabels(): string[] {
+		return this.notesProjects().map((p) => {
 			const suffix = `  (${p.fileCount})`
 			const name = trunc(sanitize(p.name), ITEM_NAME_MAX - suffix.length - 4)
 			return `📡 ${name}${suffix}`
 		})
 	}
 
-	private async pushHome(resetFocus = false) {
+	private async pushNotes(resetFocus = false) {
 		if (this.rendering) return false
 		this.rendering = true
 		if (resetFocus) this.state.itemIndex = 0
-		const title = homeTitle()
-		const serverLabels = this.homeProjectLabels()
-		const list = homeList(this.state.items, serverLabels)
+		const title = notesTitle()
+		const serverLabels = this.notesProjectLabels()
+		const list = notesList(this.state.items, serverLabels)
 		try {
-			const ok = await this.renderPage('home', {
+			const ok = await this.renderPage('notes', {
 				containerTotalNum: 2,
 				textObject: [title],
 				listObject: [list],
 			})
 			if (!ok) return false
-			this.state.screen = 'home'
+			this.state.screen = 'notes'
 			this.state.docItem = undefined
-			this.activeContainerName = 'home'
+			this.activeContainerName = 'notes'
 			return true
 		} finally {
 			this.rendering = false
@@ -359,7 +359,7 @@ export class GlassesApp {
 
 	private async pushOverview() {
 		const item = this.currentItem()
-		if (!item) return this.pushHome()
+		if (!item) return this.pushNotes()
 		if (this.rendering) return false
 		this.rendering = true
 		const nav = overviewNav(item, this.state.sectionIndex)
@@ -436,7 +436,7 @@ export class GlassesApp {
 			}),
 		})
 		try {
-			const ok = await this.renderPage('home', {
+			const ok = await this.renderPage('menu', {
 				containerTotalNum: 2,
 				textObject: [time],
 				listObject: [menu],
@@ -678,7 +678,7 @@ export class GlassesApp {
 			xPosition: 0,
 			yPosition: 0,
 			width: W,
-			height: HOME_TITLE_H,
+			height: TITLE_BAR_H,
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
@@ -695,9 +695,9 @@ export class GlassesApp {
 		})
 		const list = new ListContainerProperty({
 			xPosition: 0,
-			yPosition: HOME_TITLE_H,
+			yPosition: TITLE_BAR_H,
 			width: W,
-			height: H - HOME_TITLE_H,
+			height: H - TITLE_BAR_H,
 			borderWidth: 0,
 			borderColor: 5,
 			borderRadius: 0,
@@ -1052,7 +1052,7 @@ export class GlassesApp {
 			this.lastNavAt = Date.now()
 			this.stopMenuTick()
 			if (target === 'notes') {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 				return
 			}
 			void this.pushChatSessions().then(() => this.notify())
@@ -1068,7 +1068,7 @@ export class GlassesApp {
 
 	private async pushReading() {
 		const item = this.currentItem()
-		if (!item) return this.pushHome()
+		if (!item) return this.pushNotes()
 		if (this.rendering) {
 			this.state.lastCall = 'pushReading blocked: render in progress'
 			this.notify()
@@ -1112,7 +1112,7 @@ export class GlassesApp {
 
 	private async pushAsk() {
 		const item = this.currentItem()
-		if (!item) return this.pushHome()
+		if (!item) return this.pushNotes()
 		if (this.rendering) return false
 		this.rendering = true
 		const page = readingPage(
@@ -1298,7 +1298,7 @@ export class GlassesApp {
 
 	private async pushQaBankList() {
 		const item = this.currentItem()
-		if (!item) return this.pushHome()
+		if (!item) return this.pushNotes()
 		if (this.rendering) return false
 		this.rendering = true
 		const qas = item.qas ?? []
@@ -1330,7 +1330,7 @@ export class GlassesApp {
 
 	private async pushQaDetail() {
 		const item = this.currentItem()
-		if (!item) return this.pushHome()
+		if (!item) return this.pushNotes()
 		const qa = findQa(item, this.state.qaId)
 		if (!qa) return this.pushQaBankList()
 		if (this.rendering) return false
@@ -1559,7 +1559,7 @@ export class GlassesApp {
 			if (target === MODE_MENU_DOC) {
 				void this.pushRemoteList().then(() => this.notify())
 			} else {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 			}
 		}
 	}
@@ -1585,7 +1585,7 @@ export class GlassesApp {
 			if (this.state.docFolderId) {
 				void this.enterDocHome(this.state.docServerId!, this.state.docProjectId!, undefined)
 			} else {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 			}
 			return
 		}
@@ -1629,11 +1629,11 @@ export class GlassesApp {
 		// Don't redraw under the soft-hide overlay — the new projects
 		// will appear on the next restore tap.
 		if (this.state.uiHidden) return
-		if (this.state.screen === 'home') {
+		if (this.state.screen === 'notes') {
 			// Home renders projects (📡 rows) above notes. New projects
 			// arriving from a doc-server connection have to repush home
 			// here, otherwise they only appear on the next gesture.
-			await this.pushHome()
+			await this.pushNotes()
 			this.notify()
 			return
 		}
@@ -1670,7 +1670,9 @@ export class GlassesApp {
 	// ── Rendering ─────────────────────────────────────────────────────────────
 
 	private async renderPage(
-		label: Screen,
+		// `label` is debug/log-only — not necessarily a Screen value
+		// (e.g. the menu overlay renders without a Screen identity).
+		label: string,
 		container: {
 			containerTotalNum: number
 			listObject?: ListContainerProperty[]
@@ -1808,7 +1810,7 @@ export class GlassesApp {
 		if (this.state.screen === 'chat-sessions') {
 			return Math.max(1, getSessions().length)
 		}
-		return this.state.items.length + this.homeProjects().length
+		return this.state.items.length + this.notesProjects().length
 	}
 
 	private listLabelsForScreen() {
@@ -1834,7 +1836,7 @@ export class GlassesApp {
 				? ss.map((s) => `  ${trunc(sanitize(s.title), ITEM_NAME_MAX)}`)
 				: ['  (no chat sessions yet)']
 		}
-		return homeListLabels(this.state.items, this.homeProjectLabels())
+		return notesListLabels(this.state.items, this.notesProjectLabels())
 	}
 
 	// ── Event normalizers ─────────────────────────────────────────────────────
@@ -1964,7 +1966,7 @@ export class GlassesApp {
 			idx,
 			et,
 		})
-		if (this.state.screen === 'home') this.handleHomeList(et, idx)
+		if (this.state.screen === 'notes') this.handleNotesList(et, idx)
 		else if (this.state.screen === 'qa-bank') this.handleQaBankList(et, idx)
 		else if (this.state.screen === 'mode-menu') this.handleModeMenuList(et, idx)
 		else if (this.state.screen === 'remote-list') this.handleRemoteListInput(et, idx)
@@ -1972,8 +1974,8 @@ export class GlassesApp {
 		else if (this.state.screen === 'chat-sessions') this.handleChatSessionsList(et, idx)
 	}
 
-	private handleHomeList(et: OsEventTypeList, idx: number | undefined) {
-		const totalCount = this.state.items.length + this.homeProjects().length
+	private handleNotesList(et: OsEventTypeList, idx: number | undefined) {
+		const totalCount = this.state.items.length + this.notesProjects().length
 		if (
 			et === OsEventTypeList.SCROLL_TOP_EVENT &&
 			this.state.itemIndex === 0
@@ -1999,10 +2001,10 @@ export class GlassesApp {
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			if (nextIndex < 0) return
-			// Projects render first in the home list (see recent-view.ts),
+			// Projects render first in the notes list (see notes-view.ts),
 			// so indices below project count target a project; the
 			// remainder map to notes by subtracting the project offset.
-			const projects = this.homeProjects()
+			const projects = this.notesProjects()
 			const projectCount = projects.length
 			if (nextIndex < projectCount) {
 				const project = projects[nextIndex]
@@ -2126,7 +2128,7 @@ export class GlassesApp {
 				this.state.docItem = undefined
 				void this.pushDocHome().then(() => this.notify())
 			} else {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 			}
 			return
 		}
@@ -2460,12 +2462,12 @@ export class GlassesApp {
 			eventSource: evt.eventSource,
 		})
 
-		if (this.state.screen === 'home') {
+		if (this.state.screen === 'notes') {
 			// Soft-hide the on-glass display. Replaces the previous double-
 			// tap-to-exit-app gesture; closing the app is now expected via
 			// the Even Hub menu, not from inside Nutshell. Single tap on
 			// the menu surface restores. (The duplicate patch in
-			// handleHomeList was unreachable — the bridge fires home double-
+			// handleNotesList was unreachable — the bridge fires home double-
 			// tap as a system event, not a list event, so the system path
 			// is the only one that matters.)
 			this.state.uiHidden = true
@@ -2506,7 +2508,7 @@ export class GlassesApp {
 					undefined,
 				)
 			} else {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 			}
 			return
 		}
@@ -2515,7 +2517,7 @@ export class GlassesApp {
 				this.state.docItem = undefined
 				void this.pushDocHome().then(() => this.notify())
 			} else {
-				void this.pushHome(true).then(() => this.notify())
+				void this.pushNotes(true).then(() => this.notify())
 			}
 			return
 		}
@@ -2532,8 +2534,8 @@ export class GlassesApp {
 		// Don't redraw the home list while UI is soft-hidden. The new
 		// items are now in state; the user will see them when they tap
 		// to restore.
-		if (this.state.screen === 'home' && !this.state.uiHidden) {
-			await this.pushHome()
+		if (this.state.screen === 'notes' && !this.state.uiHidden) {
+			await this.pushNotes()
 		}
 		this.notify()
 	}
