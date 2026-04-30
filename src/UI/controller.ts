@@ -243,8 +243,19 @@ export class GlassesApp {
 			if (evt.listEvent) {
 				this.logEvent('list', evt.listEvent)
 				const idx = this.normalizeListIndex(evt.listEvent)
+				const normalizedEt = this.normalizeListEventType(evt.listEvent)
+				if (this.state.uiHidden) {
+					console.debug('[menu:listEvent-raw]', {
+						containerName: evt.listEvent.containerName,
+						eventType: evt.listEvent.eventType,
+						currentSelectItemIndex: evt.listEvent.currentSelectItemIndex,
+						currentSelectItemName: evt.listEvent.currentSelectItemName,
+						normalizedIdx: idx,
+						normalizedEt,
+					})
+				}
 				this.handleList(
-					this.normalizeListEventType(evt.listEvent),
+					normalizedEt,
 					idx,
 					evt.listEvent.containerName,
 				)
@@ -374,7 +385,13 @@ export class GlassesApp {
 	// renderCurrent() picks back up at the exact spot the user left
 	// off when uiHidden flips false.
 	private async pushMenu() {
-		if (this.rendering) return false
+		if (this.rendering) {
+			console.debug('[menu:pushMenu] skipped (already rendering)')
+			return false
+		}
+		console.debug('[menu:pushMenu] start', {
+			menuTarget: this.state.menuTarget,
+		})
 		this.rendering = true
 		const status = formatMenuTime(this.state.batteryLevel)
 		const time = new TextContainerProperty({
@@ -391,19 +408,14 @@ export class GlassesApp {
 			isEventCapture: 0,
 			content: status,
 		})
-		// One list, two items. Selection is driven by menuTarget,
-		// rendered as a `> ` prefix on the active row. We don't trust
-		// the SDK's currentSelectItemIndex — earlier debug showed taps
-		// reporting indices that didn't match the user's intent on a
-		// 2-item list, sending chat taps into the notes branch.
-		// menuTarget is the single source of truth: scroll mutates
-		// it, click navigates to whatever it points at.
-		const target: 'chat' | 'notes' = this.state.menuTarget ?? 'chat'
-		const labels = ['chat', 'notes'].map((name, i) => {
-			const isActive =
-				(i === 0 && target === 'chat') || (i === 1 && target === 'notes')
-			return `${isActive ? '> ' : '  '}${name}`
-		})
+		// One list, two items. Static labels — the `> ` marker
+		// experiment desync'd with listLabelsForScreen() (which has to
+		// stay in sync for normalizeListIndex's label-match path), so
+		// the SDK's idx normalization fell through to a wrong path
+		// half the time. Standard mode-menu pattern instead: SDK draws
+		// the selection border via isItemSelectBorderEn, idx from the
+		// listEvent drives navigation.
+		const labels = ['  chat', '  notes']
 		const menu = new ListContainerProperty({
 			xPosition: 0,
 			yPosition: 40,
@@ -419,11 +431,6 @@ export class GlassesApp {
 			itemContainer: new ListItemContainerProperty({
 				itemCount: labels.length,
 				itemWidth: W - 8,
-				// 1 enables the SDK's per-item layout & selection styling.
-				// At 0 only the active row was rendering on hardware —
-				// matches mode-menu / home / qa-bank, all of which set 1.
-				// The `> ` marker on the label plus the SDK's selection
-				// border are complementary, not competing cues.
 				isItemSelectBorderEn: 1,
 				itemName: labels,
 			}),
@@ -434,6 +441,7 @@ export class GlassesApp {
 				textObject: [time],
 				listObject: [menu],
 			})
+			console.debug('[menu:pushMenu] renderPage →', ok)
 			if (!ok) return false
 			this.activeContainerName = 'menu'
 			this.startMenuTick()
@@ -648,9 +656,16 @@ export class GlassesApp {
 	// root menu and tapped. Lists the phone-side sessions singleton.
 	// Tapping a session loads it into chat state and pushes chat-list.
 	private async pushChatSessions() {
-		if (this.rendering) return false
+		if (this.rendering) {
+			console.debug('[chat-sessions:push] skipped (already rendering)')
+			return false
+		}
 		this.rendering = true
 		const sessions = getSessions()
+		console.debug('[chat-sessions:push] start', {
+			sessionCount: sessions.length,
+			selectedIdx: this.state.chatSessionsIndex ?? 0,
+		})
 		const labels = sessions.length > 0
 			? sessions.map((s) => `  ${trunc(sanitize(s.title), ITEM_NAME_MAX)}`)
 			: ['  (no chat sessions yet)']
@@ -698,6 +713,7 @@ export class GlassesApp {
 				textObject: [title],
 				listObject: [list],
 			})
+			console.debug('[chat-sessions:push] renderPage →', ok)
 			if (!ok) return false
 			this.state.screen = 'chat-sessions'
 			this.activeContainerName = 'chat-sessions'
@@ -712,6 +728,11 @@ export class GlassesApp {
 	// phone-side ChatDetailPane uses; duplicated here so the glasses
 	// can drive entry without the phone being on the chat tab.
 	private async enterSessionFromGlasses(session: Session): Promise<void> {
+		console.debug('[chat-sessions:enter]', {
+			id: session.id,
+			title: session.title,
+			turns: session.turns.length,
+		})
 		const cap = getTopicChars()
 		const topics = session.turns
 			.map((t) => sanitize(t.prompt).replace(/\s+/g, ' ').trim())
@@ -736,6 +757,12 @@ export class GlassesApp {
 	}
 
 	private handleChatSessionsList(et: OsEventTypeList, idx: number | undefined) {
+		console.debug('[chat-sessions:event]', {
+			et,
+			etName: OsEventTypeList[et as unknown as number],
+			idx,
+			currentIdx: this.state.chatSessionsIndex,
+		})
 		const sessions = getSessions()
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
 			// Back to the menu.
@@ -976,37 +1003,46 @@ export class GlassesApp {
 		}
 	}
 
-	// Root-menu list handler. menuTarget is the single source of
-	// truth — scroll mutates it (SCROLL_TOP → 'chat', SCROLL_BOTTOM
-	// → 'notes', clamped at the ends), click navigates to whatever it
-	// points at, double-click closes the app. Idx from the SDK is
-	// intentionally ignored; on a 2-item list it was reporting values
-	// that didn't match the user's intent.
-	private handleMenuList(et: OsEventTypeList, _idx: number | undefined) {
+	// Root-menu list handler. Standard mode-menu pattern: scroll updates
+	// menuTarget for the sysEvent fallback, click reads idx from the
+	// listEvent (the SDK's selection cursor) and navigates. Double-
+	// click closes the app via the SDK's confirm exit.
+	private handleMenuList(et: OsEventTypeList, idx: number | undefined) {
+		console.debug('[menu:event]', {
+			et,
+			etName: OsEventTypeList[et as unknown as number],
+			idx,
+			menuTarget: this.state.menuTarget,
+			uiHidden: this.state.uiHidden,
+		})
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			// Double-tap on the root menu exits the app, per
-			// shutDownPageContainer(0) in the Even Hub SDK. Restores
-			// the original gesture vocabulary; the soft-hide overlay
-			// IS the root menu now, so there's nothing to hide.
-			void this.bridge.shutDownPageContainer(0)
+			// shutDownPageContainer(1) shows the SDK's foreground exit
+			// confirm popup; (0) would exit immediately. The popup
+			// guards against a misfired double-tap killing the app.
+			void this.bridge.shutDownPageContainer(1)
 			return
 		}
-		if (et === OsEventTypeList.SCROLL_TOP_EVENT) {
-			if (this.state.menuTarget !== 'chat') {
-				this.state.menuTarget = 'chat'
-				void this.pushMenu().then(() => this.notify())
-			}
-			return
-		}
-		if (et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
-			if (this.state.menuTarget !== 'notes') {
-				this.state.menuTarget = 'notes'
-				void this.pushMenu().then(() => this.notify())
-			}
+		if (
+			et === OsEventTypeList.SCROLL_TOP_EVENT ||
+			et === OsEventTypeList.SCROLL_BOTTOM_EVENT
+		) {
+			// Always repush so the user gets visible feedback on every
+			// gesture. menuTarget tracks where the SDK cursor is so
+			// sysEvent CLICKs (which don't carry idx) navigate to the
+			// right target.
+			const cur = this.state.menuTarget === 'notes' ? 1 : 0
+			const next = this.resolveTargetIndex(et, idx, cur, 2)
+			this.state.menuTarget = next === 1 ? 'notes' : 'chat'
+			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
-			const target: 'chat' | 'notes' = this.state.menuTarget ?? 'chat'
+			const cur = this.state.menuTarget === 'notes' ? 1 : 0
+			const targetIndex = typeof idx === 'number' && Number.isFinite(idx)
+				? Math.min(Math.max(idx, 0), 1)
+				: cur
+			const target: 'chat' | 'notes' = targetIndex === 0 ? 'chat' : 'notes'
+			this.state.menuTarget = target
 			this.state.uiHidden = false
 			this.lastNavAt = Date.now()
 			this.stopMenuTick()
@@ -1890,6 +1926,12 @@ export class GlassesApp {
 			et === OsEventTypeList.CLICK_EVENT &&
 			Date.now() - this.lastNavAt < 300
 		) {
+			console.debug('[nav:list-suppress-echo]', {
+				screen: this.state.screen,
+				containerName,
+				idx,
+				msSinceNav: Date.now() - this.lastNavAt,
+			})
 			return
 		}
 		// While soft-hidden, the menu list is the only valid
@@ -2269,6 +2311,16 @@ export class GlassesApp {
 
 	private handleSystem(evt: Sys_ItemEvent) {
 		const et = this.normalizeSystemEventType(evt)
+		if (this.state.uiHidden) {
+			console.debug('[menu:sysEvent-raw]', {
+				eventType: evt.eventType,
+				eventSource: evt.eventSource,
+				normalizedEt: et,
+				etName: et !== undefined
+					? OsEventTypeList[et as unknown as number]
+					: undefined,
+			})
+		}
 
 		if (et === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
 			void this.renderCurrent()
@@ -2283,6 +2335,10 @@ export class GlassesApp {
 			et === OsEventTypeList.CLICK_EVENT &&
 			Date.now() - this.lastNavAt < 300
 		) {
+			console.debug('[nav:sys-suppress-echo]', {
+				screen: this.state.screen,
+				msSinceNav: Date.now() - this.lastNavAt,
+			})
 			return
 		}
 

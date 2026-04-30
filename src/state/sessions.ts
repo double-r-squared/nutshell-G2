@@ -69,7 +69,7 @@ export function createSession(title?: string): Session {
 	const now = Date.now()
 	const session: Session = {
 		id: `session-${now}-${Math.random().toString(36).slice(2, 8)}`,
-		title: title?.trim() || 'New chat',
+		title: title?.trim() || nextDefaultSessionTitle(),
 		createdAt: now,
 		lastActiveAt: now,
 		turns: [],
@@ -77,6 +77,33 @@ export function createSession(title?: string): Session {
 	const next = [session, ...load()]
 	save(next)
 	return session
+}
+
+// Pick the next free name in the "Session" / "Session(1)" / "Session(2)"
+// sequence — mirrors the macOS "Untitled (2)" pattern. First new
+// session is just "Session"; thereafter we walk up looking for a
+// number that's not already taken so existing sessions can be renamed
+// without locking up the counter.
+function nextDefaultSessionTitle(): string {
+	const taken = new Set(load().map((s) => s.title))
+	if (!taken.has('Session')) return 'Session'
+	for (let i = 1; i < 10_000; i++) {
+		const candidate = `Session(${i})`
+		if (!taken.has(candidate)) return candidate
+	}
+	return `Session(${Date.now()})`
+}
+
+export function renameSession(id: string, title: string): Session[] {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === id)
+	if (idx < 0) return items
+	const cleaned = title.trim()
+	if (!cleaned || items[idx].title === cleaned) return items
+	const next = [...items]
+	next[idx] = { ...next[idx], title: cleaned }
+	save(next)
+	return next
 }
 
 export function removeSession(id: string): Session[] {
