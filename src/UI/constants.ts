@@ -44,7 +44,7 @@ export const DOC_HOME_LABEL_MAX = 48
 // any container shorter than the natural line height as scrollable and
 // rendering breaks. 40 px gives one comfortable line with margin.
 export const BUSY_ID = 12
-export const BLANK_ID = 13
+export const MENU_TIME_ID = 13
 // Chat surface — three-screen architecture (chat-list / chat-prompt /
 // chat-expanded). Container IDs are scoped per-screen but kept in one
 // numbering pool to avoid collisions when overlaying (e.g. busy
@@ -57,9 +57,9 @@ export const CHAT_INPUT_ID = 17       // bordered input region — chat-prompt o
 // notes) under the time. Standard list-screen pattern (mirrors home,
 // mode-menu, qa-bank) so the SDK manages scroll-to-select + tap-to-
 // click and auto-bolds the highlighted row.
-export const BLANK_MENU_LIST_ID = 18
+export const MENU_LIST_ID = 18
 // Glasses-side chat-sessions picker — shown when "chat" is selected in
-// the blank menu and tapped. Phone-side sessions singleton drives the
+// the root menu and tapped. Phone-side sessions singleton drives the
 // list contents.
 export const CHAT_SESSIONS_ID = 21
 export const CHAT_SESSIONS_TITLE_ID = 22

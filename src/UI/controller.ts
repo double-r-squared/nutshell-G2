@@ -45,8 +45,8 @@ import {
 	ASK_ANSWER_BYTES,
 	ASK_MIN_RECORDING_MS,
 	ASK_TEXT_ID,
-	BLANK_ID,
-	BLANK_MENU_LIST_ID,
+	MENU_TIME_ID,
+	MENU_LIST_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
 	CHAT_INPUT_ID,
@@ -129,7 +129,7 @@ export type Screen =
 	| 'chat-list'
 	| 'chat-prompt'
 	| 'chat-expanded'
-	// Glasses-side sessions picker. Reached from the blank-overlay
+	// Glasses-side sessions picker. Reached from the root menu
 	// menu when "chat" is the selected nav target. Scrolling moves
 	// between sessions; click enters the selected one (which seeds
 	// chat state and pushes chat-list).
@@ -166,7 +166,7 @@ export interface AppState {
 	// whatever screen the user came from. Not persisted across launches.
 	uiHidden?: boolean
 	// Latest batteryLevel from the SDK's onDeviceStatusChanged. Used by
-	// pushBlank to render the corner battery readout. Undefined when the
+	// pushMenu to render the corner battery readout. Undefined when the
 	// SDK hasn't reported one yet.
 	batteryLevel?: number
 	// Chat tab — phone is the source of truth for everything except
@@ -188,11 +188,11 @@ export interface AppState {
 	// page of the previous topic. This flag carries that intent across
 	// the async hop.
 	chatExpandedJumpToLast?: boolean
-	// Blank-overlay nav menu. The selected target gets isEventCapture=1
+	// Root menu nav target. The selected entry gets isEventCapture=1
 	// (so the SDK's list rendering bolds its single item) and a tap
 	// navigates to that target. Scroll toggles between 'chat' and
 	// 'notes'.
-	blankNavTarget?: 'chat' | 'notes'
+	menuTarget?: 'chat' | 'notes'
 	// chat-sessions screen — sessions picker on glasses, mirrors the
 	// phone-side list. Index tracks the highlighted row.
 	chatSessionsIndex?: number
@@ -215,12 +215,11 @@ export class GlassesApp {
 		| 'mode-menu'
 		| 'remote-list'
 		| 'doc-home'
-		| 'blank'
 		| 'chat-nav'
 		| 'chat-input'
 		| 'chat-stream'
 		| 'chat-sessions'
-		| 'blank-menu'
+		| 'menu'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -229,7 +228,7 @@ export class GlassesApp {
 	private busyTickHandle: ReturnType<typeof setInterval> | null = null
 	// Set whenever a click triggers a screen change. handleSystem
 	// suppresses sys-event echoes for a short window so the same tap
-	// doesn't double-fire on the new screen — e.g. blank-menu CLICK →
+	// doesn't double-fire on the new screen — e.g. menu CLICK →
 	// chat-sessions, then the residual sysEvent CLICK from the same
 	// tap landing on chat-sessions and auto-entering the first session.
 	private lastNavAt = 0
@@ -270,7 +269,7 @@ export class GlassesApp {
 			if (typeof status.batteryLevel === 'number') {
 				this.state.batteryLevel = status.batteryLevel
 				if (this.state.uiHidden) {
-					void this.pushBlank()
+					void this.pushMenu()
 				}
 			}
 		})
@@ -288,10 +287,10 @@ export class GlassesApp {
 
 	private async renderCurrent() {
 		// Soft-hide takes precedence over the screen state. The screen field
-		// itself is preserved so the next handleBlank tap can re-render
+		// itself is preserved so the next root-menu tap can re-render
 		// exactly where the user left off.
 		if (this.state.uiHidden) {
-			await this.pushBlank()
+			await this.pushMenu()
 			return
 		}
 		if (this.state.screen === 'home') await this.pushHome()
@@ -374,10 +373,10 @@ export class GlassesApp {
 	// restore tap. The screen field underneath isn't touched so
 	// renderCurrent() picks back up at the exact spot the user left
 	// off when uiHidden flips false.
-	private async pushBlank() {
+	private async pushMenu() {
 		if (this.rendering) return false
 		this.rendering = true
-		const status = formatBlankStatus(this.state.batteryLevel)
+		const status = formatMenuTime(this.state.batteryLevel)
 		const time = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -387,14 +386,24 @@ export class GlassesApp {
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 4,
-			containerID: BLANK_ID,
-			containerName: 'blank-status',
+			containerID: MENU_TIME_ID,
+			containerName: 'menu-time',
 			isEventCapture: 0,
 			content: status,
 		})
-		// One list, two items. Same shape as home/mode-menu/qa-bank —
-		// the SDK manages scroll-to-select + tap-to-click and bolds the
-		// highlighted row. Standard pattern, no phantom-event surprises.
+		// One list, two items. Selection is driven by menuTarget,
+		// rendered as a `> ` prefix on the active row. We don't trust
+		// the SDK's currentSelectItemIndex — earlier debug showed taps
+		// reporting indices that didn't match the user's intent on a
+		// 2-item list, sending chat taps into the notes branch.
+		// menuTarget is the single source of truth: scroll mutates
+		// it, click navigates to whatever it points at.
+		const target: 'chat' | 'notes' = this.state.menuTarget ?? 'chat'
+		const labels = ['chat', 'notes'].map((name, i) => {
+			const isActive =
+				(i === 0 && target === 'chat') || (i === 1 && target === 'notes')
+			return `${isActive ? '> ' : '  '}${name}`
+		})
 		const menu = new ListContainerProperty({
 			xPosition: 0,
 			yPosition: 40,
@@ -404,14 +413,14 @@ export class GlassesApp {
 			borderColor: 5,
 			borderRadius: 0,
 			paddingLength: 4,
-			containerID: BLANK_MENU_LIST_ID,
-			containerName: 'blank-menu',
+			containerID: MENU_LIST_ID,
+			containerName: 'menu',
 			isEventCapture: 1,
 			itemContainer: new ListItemContainerProperty({
-				itemCount: BLANK_MENU_LABELS.length,
+				itemCount: labels.length,
 				itemWidth: W - 8,
-				isItemSelectBorderEn: 1,
-				itemName: BLANK_MENU_LABELS,
+				isItemSelectBorderEn: 0,
+				itemName: labels,
 			}),
 		})
 		try {
@@ -421,8 +430,8 @@ export class GlassesApp {
 				listObject: [menu],
 			})
 			if (!ok) return false
-			this.activeContainerName = 'blank-menu'
-			this.startBlankTick()
+			this.activeContainerName = 'menu'
+			this.startMenuTick()
 			return true
 		} finally {
 			this.rendering = false
@@ -431,23 +440,23 @@ export class GlassesApp {
 
 	// While the soft-hide surface is up, re-push it once a minute so the
 	// clock stays current. Auto-stops when uiHidden flips false.
-	private blankTickHandle: ReturnType<typeof setInterval> | null = null
+	private menuTickHandle: ReturnType<typeof setInterval> | null = null
 
-	private startBlankTick() {
-		if (this.blankTickHandle != null) return
-		this.blankTickHandle = setInterval(() => {
+	private startMenuTick() {
+		if (this.menuTickHandle != null) return
+		this.menuTickHandle = setInterval(() => {
 			if (!this.state.uiHidden) {
-				this.stopBlankTick()
+				this.stopMenuTick()
 				return
 			}
-			void this.pushBlank()
+			void this.pushMenu()
 		}, 30_000)
 	}
 
-	private stopBlankTick() {
-		if (this.blankTickHandle != null) {
-			clearInterval(this.blankTickHandle)
-			this.blankTickHandle = null
+	private stopMenuTick() {
+		if (this.menuTickHandle != null) {
+			clearInterval(this.menuTickHandle)
+			this.menuTickHandle = null
 		}
 	}
 
@@ -631,7 +640,7 @@ export class GlassesApp {
 	}
 
 	// Sessions picker on glasses. Shown when "chat" is selected from the
-	// blank menu and tapped. Lists the phone-side sessions singleton.
+	// root menu and tapped. Lists the phone-side sessions singleton.
 	// Tapping a session loads it into chat state and pushes chat-list.
 	private async pushChatSessions() {
 		if (this.rendering) return false
@@ -724,9 +733,9 @@ export class GlassesApp {
 	private handleChatSessionsList(et: OsEventTypeList, idx: number | undefined) {
 		const sessions = getSessions()
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			// Back to the blank menu.
+			// Back to the menu.
 			this.state.uiHidden = true
-			void this.pushBlank().then(() => this.notify())
+			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (sessions.length === 0) return
@@ -764,9 +773,9 @@ export class GlassesApp {
 	}): Promise<void> {
 		// Explicitly navigating to chat from the phone always clears the
 		// soft-hide flag — uiHidden must not survive a phone-driven
-		// screen switch or any subsequent renderCurrent() will re-push blank.
+		// screen switch or any subsequent renderCurrent() will re-push the menu.
 		this.state.uiHidden = false
-		this.stopBlankTick()
+		this.stopMenuTick()
 		this.state.chatTitle = opts.title
 		this.state.chatTopics = opts.topics
 		this.state.chatTopicIndex = opts.selectedIndex
@@ -784,7 +793,7 @@ export class GlassesApp {
 		streamText: string
 	}): Promise<void> {
 		this.state.uiHidden = false
-		this.stopBlankTick()
+		this.stopMenuTick()
 		this.state.chatTitle = opts.title
 		if (opts.topics != null) this.state.chatTopics = opts.topics
 		if (opts.selectedIndex != null) this.state.chatTopicIndex = opts.selectedIndex
@@ -962,35 +971,36 @@ export class GlassesApp {
 		}
 	}
 
-	// Blank-menu list handler. SCROLL changes the highlighted item (the
-	// SDK manages selection internally — we just track via blankNavTarget
-	// for the sysEvent fallback path). CLICK navigates. Item 0 = chat
-	// → chat-sessions picker; item 1 = notes → home.
-	private handleBlankMenuList(et: OsEventTypeList, idx: number | undefined) {
-		const cur = this.state.blankNavTarget === 'notes' ? 1 : 0
-		const nextIndex = this.resolveTargetIndex(et, idx, cur, BLANK_MENU_LABELS.length)
-		if (
-			et === OsEventTypeList.SCROLL_TOP_EVENT ||
-			et === OsEventTypeList.SCROLL_BOTTOM_EVENT
-		) {
-			if (nextIndex >= 0) {
-				this.state.blankNavTarget = nextIndex === 0 ? 'chat' : 'notes'
-				this.notify()
+	// Root-menu list handler. menuTarget is the single source of
+	// truth — scroll mutates it (SCROLL_TOP → 'chat', SCROLL_BOTTOM
+	// → 'notes', clamped at the ends), click navigates to whatever it
+	// points at. Idx from the SDK is intentionally ignored; on a
+	// 2-item list it was reporting values that didn't match the
+	// user's intent and routing chat taps into the notes branch.
+	private handleMenuList(et: OsEventTypeList, _idx: number | undefined) {
+		if (et === OsEventTypeList.SCROLL_TOP_EVENT) {
+			if (this.state.menuTarget !== 'chat') {
+				this.state.menuTarget = 'chat'
+				void this.pushMenu().then(() => this.notify())
+			}
+			return
+		}
+		if (et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+			if (this.state.menuTarget !== 'notes') {
+				this.state.menuTarget = 'notes'
+				void this.pushMenu().then(() => this.notify())
 			}
 			return
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
-			const targetIndex = nextIndex >= 0 ? nextIndex : cur
-			const target: 'chat' | 'notes' = targetIndex === 0 ? 'chat' : 'notes'
-			this.state.blankNavTarget = target
+			const target: 'chat' | 'notes' = this.state.menuTarget ?? 'chat'
 			this.state.uiHidden = false
 			this.lastNavAt = Date.now()
-			this.stopBlankTick()
+			this.stopMenuTick()
 			if (target === 'notes') {
 				void this.pushHome(true).then(() => this.notify())
 				return
 			}
-			// Chat → sessions picker first.
 			void this.pushChatSessions().then(() => this.notify())
 		}
 	}
@@ -1490,7 +1500,7 @@ export class GlassesApp {
 		// row — there's no "back" from the root.
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
 			this.state.uiHidden = true
-			void this.pushBlank().then(() => this.notify())
+			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
@@ -1730,7 +1740,7 @@ export class GlassesApp {
 	}
 
 	private listCountForScreen() {
-		if (this.state.uiHidden) return BLANK_MENU_LABELS.length
+		if (this.state.uiHidden) return 2
 		if (this.state.screen === 'overview') {
 			return this.currentItem()?.sections.length ?? 0
 		}
@@ -1751,7 +1761,7 @@ export class GlassesApp {
 	}
 
 	private listLabelsForScreen() {
-		if (this.state.uiHidden) return [...BLANK_MENU_LABELS]
+		if (this.state.uiHidden) return ['  chat', '  notes']
 		if (this.state.screen === 'overview') {
 			const item = this.currentItem()
 			return item ? overviewSectionLabels(item) : []
@@ -1860,7 +1870,7 @@ export class GlassesApp {
 		// Suppress list-event echo across a recent navigation. Same
 		// guard handleSystem has — without it, a stale listEvent from
 		// the original tap can land on the new screen mid-render and
-		// auto-advance (e.g. blank-menu CLICK → chat-sessions, then
+		// auto-advance (e.g. menu CLICK → chat-sessions, then
 		// the listEvent's idx=0 echo lands on chat-sessions and enters
 		// the first session immediately).
 		if (
@@ -1869,12 +1879,12 @@ export class GlassesApp {
 		) {
 			return
 		}
-		// While soft-hidden, the blank-menu list is the only valid
-		// source. Route its events to handleBlankMenuList; drop anything
+		// While soft-hidden, the menu list is the only valid
+		// source. Route its events to handleMenuList; drop anything
 		// else as stale.
 		if (this.state.uiHidden) {
-			if (containerName === 'blank-menu' || containerName === undefined) {
-				this.handleBlankMenuList(et, idx)
+			if (containerName === 'menu' || containerName === undefined) {
+				this.handleMenuList(et, idx)
 			}
 			return
 		}
@@ -1966,13 +1976,13 @@ export class GlassesApp {
 			return
 		}
 		// Double-tap on home soft-hides the UI — the on-glass display
-		// goes blank apart from a clock/battery status row, and the
+		// goes to the menu apart from a clock status row, and the
 		// next single tap restores. Replaces the previous double-tap-
 		// to-exit-app gesture; closing the app is now expected via the
 		// Even Hub menu, not from inside Nutshell.
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
 			this.state.uiHidden = true
-			void this.pushBlank().then(() => this.notify())
+			void this.pushMenu().then(() => this.notify())
 		}
 	}
 
@@ -2187,7 +2197,7 @@ export class GlassesApp {
 		) {
 			return
 		}
-		// While soft-hidden, the blank-menu list owns events. Any
+		// While soft-hidden, the menu list owns events. Any
 		// text-channel event is stale (the menu is a list, no text
 		// containers capture on this screen).
 		if (this.state.uiHidden) return
@@ -2263,9 +2273,9 @@ export class GlassesApp {
 			return
 		}
 
-		// While soft-hidden, route any sysEvent gesture to the blank menu
+		// While soft-hidden, route any sysEvent gesture to the menu
 		// list handler (sysEvent doesn't carry idx, so we lean on the
-		// internal blankNavTarget cursor for SCROLL → toggle and on it
+		// internal menuTarget cursor for SCROLL → toggle and on it
 		// again for CLICK → navigate-current-target).
 		if (this.state.uiHidden) {
 			if (
@@ -2273,7 +2283,7 @@ export class GlassesApp {
 				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
 				et === OsEventTypeList.CLICK_EVENT
 			) {
-				this.handleBlankMenuList(et, undefined)
+				this.handleMenuList(et, undefined)
 			}
 			return
 		}
@@ -2382,18 +2392,18 @@ export class GlassesApp {
 			// Soft-hide the on-glass display. Replaces the previous double-
 			// tap-to-exit-app gesture; closing the app is now expected via
 			// the Even Hub menu, not from inside Nutshell. Single tap on
-			// the blank surface restores. (The duplicate patch in
+			// the menu surface restores. (The duplicate patch in
 			// handleHomeList was unreachable — the bridge fires home double-
 			// tap as a system event, not a list event, so the system path
 			// is the only one that matters.)
 			this.state.uiHidden = true
-			void this.pushBlank().then(() => this.notify())
+			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (this.state.screen === 'mode-menu') {
 			// Same — double-tap on the root menu hides the UI.
 			this.state.uiHidden = true
-			void this.pushBlank().then(() => this.notify())
+			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (this.state.screen === 'chat-list') {
@@ -2496,18 +2506,6 @@ function paginateBytes(text: string, bytesPerPage: number): string[] {
 	return pages.length > 0 ? pages : ['']
 }
 
-// Soft-hide status row: 24-h time on the left, battery icon + percent
-// on the right, hand-padded to space them apart. The G2 SDK renders
-// the proportional font so exact column alignment isn't possible —
-// 28 spaces of separation lands the battery near the right edge at
-// the default container width without clipping.
-
-// Blank-overlay menu items. Index 0 = chat, 1 = notes. The leading
-// double-space matches the indent used by other glass list views
-// (mode-menu, doc-home) so the SDK's selection styling has room to
-// draw without clipping the first character.
-const BLANK_MENU_LABELS: string[] = ['  chat', '  notes']
-
 // Compose the chat-list / chat-expanded body text for a single turn.
 // Mirror of the phone-side ChatDetailPane's streamText useMemo so a
 // session opened from the glasses sessions picker renders the same.
@@ -2523,7 +2521,7 @@ function streamTextForTurn(turn: { prompt?: string; reply?: string } | undefined
 	return reply
 }
 
-function formatBlankStatus(_batteryLevel: number | undefined): string {
+function formatMenuTime(_batteryLevel: number | undefined): string {
 	return new Date().toLocaleTimeString([], {
 		hour: '2-digit',
 		minute: '2-digit',
