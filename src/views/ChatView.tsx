@@ -34,7 +34,28 @@ import {
 	useSessions,
 } from '../state/sessions'
 import { useChatKeys } from '../client/chat-ws'
-import { getTopicChars } from '../client/glasses-layout'
+import {
+	CHAT_INPUT_HEIGHT_DEFAULT,
+	CHAT_INPUT_HEIGHT_MAX,
+	CHAT_INPUT_HEIGHT_MIN,
+	CHARS_DEFAULT,
+	CHARS_MAX,
+	CHARS_MIN,
+	SPLIT_DEFAULT,
+	SPLIT_MAX,
+	SPLIT_MIN,
+	TOPIC_CHARS_DEFAULT,
+	TOPIC_CHARS_MAX,
+	TOPIC_CHARS_MIN,
+	getChatInputHeight,
+	getPreviewChars,
+	getTopicChars,
+	getTopicSplit,
+	setChatInputHeight,
+	setPreviewChars,
+	setTopicChars,
+	setTopicSplit,
+} from '../client/glasses-layout'
 import { trunc, sanitize } from '../UI/text-utils'
 import { STARTUP_TEXT_BYTES } from '../UI/constants'
 
@@ -290,10 +311,14 @@ function ChatDetailPane({
 	const onCommit = useCallback(() => {
 		const text = draftText.trim()
 		if (!text || !session) return
+		// LLM hop is stubbed for now — reply is the prompt reversed.
+		// Lets us exercise the full topic/preview/expanded pipeline
+		// without an actual model call.
+		const reply = text.split('').reverse().join('')
 		appendTurn(session.id, {
 			id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 			prompt: text,
-			reply: '',
+			reply,
 			createdAt: Date.now(),
 		})
 		setDraftText('')
@@ -392,6 +417,9 @@ function ChatDetailPane({
 				real time. Tap the input region on the glasses to send.
 			</div>
 
+			<KnobsRow glassesApp={glassesApp} />
+
+
 			<div className="flex-1 min-h-0 p-3">
 				<textarea
 					value={draftText}
@@ -437,5 +465,128 @@ function ChatDetailPane({
 				</div>
 			</div>
 		</div>
+	)
+}
+
+// Compact glasses-layout knobs strip on the chat detail pane. Lets the
+// user tab between sliders and adjust with arrow keys without leaving
+// the chat tab — built primarily as a testbed for a fuller keyboard-
+// driven nav mode. Each slider mirrors the same setter the Settings
+// card uses, then triggers a glasses repush so the change shows up
+// immediately. Mirrors the layout knobs (input height, topic split,
+// topic chars, preview chars).
+function KnobsRow({ glassesApp }: { glassesApp: { repush: () => Promise<void> } }) {
+	const [inputH, setInputH] = useState(getChatInputHeight())
+	const [split, setSplit] = useState(getTopicSplit())
+	const [topicCh, setTopicCh] = useState(getTopicChars())
+	const [previewCh, setPreviewCh] = useState(getPreviewChars())
+
+	const onInputH = useCallback(
+		(v: number) => {
+			setInputH(v)
+			setChatInputHeight(v)
+			void glassesApp.repush()
+		},
+		[glassesApp],
+	)
+	const onSplit = useCallback(
+		(v: number) => {
+			setSplit(v)
+			setTopicSplit(v)
+			void glassesApp.repush()
+		},
+		[glassesApp],
+	)
+	const onTopicCh = useCallback(
+		(v: number) => {
+			setTopicCh(v)
+			setTopicChars(v)
+			void glassesApp.repush()
+		},
+		[glassesApp],
+	)
+	const onPreviewCh = useCallback(
+		(v: number) => {
+			setPreviewCh(v)
+			setPreviewChars(v)
+			void glassesApp.repush()
+		},
+		[glassesApp],
+	)
+
+	return (
+		<div className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-2 border-b border-border text-[11px] text-text-dim">
+			<KnobSlider
+				label="input h"
+				value={inputH}
+				min={CHAT_INPUT_HEIGHT_MIN}
+				max={CHAT_INPUT_HEIGHT_MAX}
+				step={4}
+				onChange={onInputH}
+				defaultLabel={CHAT_INPUT_HEIGHT_DEFAULT}
+			/>
+			<KnobSlider
+				label="topic split"
+				value={split}
+				min={SPLIT_MIN}
+				max={SPLIT_MAX}
+				step={4}
+				onChange={onSplit}
+				defaultLabel={SPLIT_DEFAULT}
+			/>
+			<KnobSlider
+				label="topic chars"
+				value={topicCh}
+				min={TOPIC_CHARS_MIN}
+				max={TOPIC_CHARS_MAX}
+				step={1}
+				onChange={onTopicCh}
+				defaultLabel={TOPIC_CHARS_DEFAULT}
+			/>
+			<KnobSlider
+				label="preview chars"
+				value={previewCh}
+				min={CHARS_MIN}
+				max={CHARS_MAX}
+				step={10}
+				onChange={onPreviewCh}
+				defaultLabel={CHARS_DEFAULT}
+			/>
+		</div>
+	)
+}
+
+function KnobSlider({
+	label,
+	value,
+	min,
+	max,
+	step,
+	onChange,
+	defaultLabel,
+}: {
+	label: string
+	value: number
+	min: number
+	max: number
+	step: number
+	onChange: (v: number) => void
+	defaultLabel: number
+}) {
+	return (
+		<label className="flex items-center gap-2">
+			<span className="w-[80px] shrink-0 truncate">{label}</span>
+			<input
+				type="range"
+				min={min}
+				max={max}
+				step={step}
+				value={value}
+				onChange={(e) => onChange(Number(e.target.value))}
+				className="flex-1 accent-accent"
+				aria-label={`${label} (${min}-${max}, default ${defaultLabel})`}
+			/>
+			<span className="w-[34px] text-right tabular-nums">{value}</span>
+		</label>
 	)
 }

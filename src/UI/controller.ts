@@ -179,6 +179,15 @@ export interface AppState {
 	chatStreamText?: string            // full text of the selected prompt + reply
 	chatStreamPageIndex?: number       // current page in chat-expanded
 	chatDisplayedInput?: string        // live keystroke echo from /chat/keys WS
+	// Cross-topic scrolling on chat-expanded — when the user scrolls
+	// past the last page of the current topic, we bump chatTopicIndex
+	// and ask the phone for the new content via chatTopicChangeHandler.
+	// When the new content arrives via setChatTopics, the page index
+	// should land at 0 normally — but for backward overscroll (from the
+	// first page of the current topic), we want to land on the LAST
+	// page of the previous topic. This flag carries that intent across
+	// the async hop.
+	chatExpandedJumpToLast?: boolean
 	// Blank-overlay nav menu. The selected target gets isEventCapture=1
 	// (so the SDK's list rendering bolds its single item) and a tap
 	// navigates to that target. Scroll toggles between 'chat' and
@@ -211,8 +220,6 @@ export class GlassesApp {
 		| 'chat-input'
 		| 'chat-stream'
 		| 'chat-sessions'
-		| 'blank-chat'
-		| 'blank-notes'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
 	private askInFlight = false
@@ -386,6 +393,19 @@ export class GlassesApp {
 		// affordance for the active selection (no border, per spec).
 		// Scroll on either fires sysEvent SCROLL → toggleBlankTarget;
 		// click on the captured one fires listEvent CLICK → navigate.
+		// chat / notes labels — single-item ListContainers so the SDK's
+		// list-item rendering applies (the user's "built-in bold for the
+		// selected one" model). Both stay non-capturing — making the
+		// active one isEventCapture=1 fired phantom CLICK events on
+		// render (the list-event normalizer turns any event with a
+		// containerName/index into a CLICK), which immediately routed
+		// through handleList → navigateBlankTarget and the user could
+		// never actually see the menu. Visual selection state is
+		// communicated via isItemSelectBorderEn=1 on the active list
+		// only — the SDK's selection styling kicks in there even
+		// without capture, and we can iterate to a marker if it's not
+		// strong enough on hardware. Clicks are captured by the bottom
+		// tap surface, which routes to navigateBlankTarget.
 		const chatList = new ListContainerProperty({
 			xPosition: colW,
 			yPosition: 0,
@@ -397,11 +417,11 @@ export class GlassesApp {
 			paddingLength: 4,
 			containerID: BLANK_CHAT_ID,
 			containerName: 'blank-chat',
-			isEventCapture: target === 'chat' ? 1 : 0,
+			isEventCapture: 0,
 			itemContainer: new ListItemContainerProperty({
 				itemCount: 1,
 				itemWidth: colW - 8,
-				isItemSelectBorderEn: 0,
+				isItemSelectBorderEn: target === 'chat' ? 1 : 0,
 				itemName: ['chat'],
 			}),
 		})
@@ -416,11 +436,11 @@ export class GlassesApp {
 			paddingLength: 4,
 			containerID: BLANK_NOTES_ID,
 			containerName: 'blank-notes',
-			isEventCapture: target === 'notes' ? 1 : 0,
+			isEventCapture: 0,
 			itemContainer: new ListItemContainerProperty({
 				itemCount: 1,
 				itemWidth: W - colW * 2 - 8,
-				isItemSelectBorderEn: 0,
+				isItemSelectBorderEn: target === 'notes' ? 1 : 0,
 				itemName: ['notes'],
 			}),
 		})
@@ -445,9 +465,7 @@ export class GlassesApp {
 				listObject: [chatList, notesList],
 			})
 			if (!ok) return false
-			// Track the captured tab name so handleList can filter out
-			// stale events from the inactive list.
-			this.activeContainerName = target === 'chat' ? 'blank-chat' : 'blank-notes'
+			this.activeContainerName = 'blank'
 			this.startBlankTick()
 			return true
 		} finally {
@@ -813,7 +831,19 @@ export class GlassesApp {
 		this.state.chatTopics = opts.topics
 		this.state.chatTopicIndex = opts.selectedIndex
 		this.state.chatStreamText = opts.streamText
-		this.state.chatStreamPageIndex = 0
+		// chatExpandedJumpToLast carries intent from a backward overscroll
+		// (chat-expanded: scroll up past page 0) → land on the last page
+		// of the new topic. Cleared after consumption.
+		if (
+			this.state.chatExpandedJumpToLast &&
+			this.state.screen === 'chat-expanded'
+		) {
+			const pages = paginateBytes(opts.streamText, STARTUP_TEXT_BYTES)
+			this.state.chatStreamPageIndex = Math.max(0, pages.length - 1)
+			this.state.chatExpandedJumpToLast = false
+		} else {
+			this.state.chatStreamPageIndex = 0
+		}
 		if (
 			this.state.screen === 'chat-list' ||
 			this.state.screen === 'chat-prompt' ||
@@ -936,11 +966,27 @@ export class GlassesApp {
 			const fullText = this.state.chatStreamText ?? ''
 			const pages = paginateBytes(fullText, STARTUP_TEXT_BYTES)
 			const cur = this.state.chatStreamPageIndex ?? 0
-			const next = et === OsEventTypeList.SCROLL_TOP_EVENT ? cur - 1 : cur + 1
-			const clamped = Math.max(0, Math.min(next, pages.length - 1))
-			if (clamped !== cur) {
-				this.state.chatStreamPageIndex = clamped
+			const direction = et === OsEventTypeList.SCROLL_TOP_EVENT ? -1 : 1
+			const next = cur + direction
+			if (next >= 0 && next < pages.length) {
+				// Within current topic — page normally.
+				this.state.chatStreamPageIndex = next
 				void this.pushChatExpanded().then(() => this.notify())
+				return
+			}
+			// At the boundary — overscroll into the next/prev topic if
+			// there is one. Phone owns the topic content, so we bump
+			// chatTopicIndex, fire chatTopicChangeHandler so the phone's
+			// setSelectedIdx kicks in, and let the resulting setChatTopics
+			// land us on the right page (chatExpandedJumpToLast for
+			// backward overscroll, page 0 otherwise).
+			const topics = this.state.chatTopics ?? []
+			const topicIdx = this.state.chatTopicIndex ?? 0
+			const newTopicIdx = topicIdx + direction
+			if (newTopicIdx >= 0 && newTopicIdx < topics.length) {
+				this.state.chatTopicIndex = newTopicIdx
+				this.state.chatExpandedJumpToLast = direction < 0
+				if (this.chatTopicChangeHandler) this.chatTopicChangeHandler(newTopicIdx)
 			}
 		}
 	}
@@ -1833,18 +1879,10 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
-		// While soft-hidden, the active blank-menu list captures clicks;
-		// scroll fires as a sysEvent (handled in handleSystem) so we
-		// only need to route the captured list's click here.
-		if (this.state.uiHidden) {
-			if (
-				et === OsEventTypeList.CLICK_EVENT &&
-				(containerName === 'blank-chat' || containerName === 'blank-notes')
-			) {
-				this.navigateBlankTarget()
-			}
-			return
-		}
+		// While soft-hidden, blank-menu lists are non-capturing — scroll
+		// fires as sysEvent (handleSystem) and click as textEvent on the
+		// bottom tap area (handleText). Drop any stale list event here.
+		if (this.state.uiHidden) return
 		if (
 			containerName &&
 			this.activeContainerName &&
