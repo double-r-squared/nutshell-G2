@@ -60,6 +60,11 @@ export const CHAT_INPUT_ID = 17       // bordered input region — chat-prompt o
 export const BLANK_CHAT_ID = 18
 export const BLANK_NOTES_ID = 19
 export const BLANK_TAP_ID = 20
+// Glasses-side chat-sessions picker — shown when "chat" is selected in
+// the blank menu and tapped. Phone-side sessions singleton drives the
+// list contents.
+export const CHAT_SESSIONS_ID = 21
+export const CHAT_SESSIONS_TITLE_ID = 22
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge
