@@ -684,7 +684,12 @@ export class GlassesApp {
 			borderRadius: 0,
 			paddingLength: 6,
 			containerID: CHAT_SESSIONS_TITLE_ID,
-			containerName: 'chat-sessions-title',
+			// Container names cap at 16 chars per SDK; the previous
+			// 'chat-sessions-title' (19) was silently rejecting the
+			// whole rebuild, leaving the screen stuck on the menu and
+			// state stuck on `home` — which is why a second tap landed
+			// on the first project row.
+			containerName: 'sess-title',
 			isEventCapture: 0,
 			content: 'sessions',
 		})

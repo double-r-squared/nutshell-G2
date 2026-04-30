@@ -35,7 +35,7 @@ export function remoteListTitle(): TextContainerProperty {
 		borderColor: 0,
 		borderRadius: 0,
 		paddingLength: 6,
-		containerName: 'remote-list-title',
+		containerName: 'remote-title',
 		isEventCapture: 0,
 		content: 'Doc Servers',
 	})
