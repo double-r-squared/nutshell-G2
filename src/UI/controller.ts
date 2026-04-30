@@ -1307,10 +1307,23 @@ export class GlassesApp {
 
 	// Called by main.ts when doc session state changes (WS file updates or new connection).
 	async onDocUpdate(): Promise<void> {
+		// Don't redraw under the soft-hide overlay — the new projects
+		// will appear on the next restore tap.
+		if (this.state.uiHidden) return
+		if (this.state.screen === 'home') {
+			// Home renders projects (📡 rows) above notes. New projects
+			// arriving from a doc-server connection have to repush home
+			// here, otherwise they only appear on the next gesture.
+			await this.pushHome()
+			this.notify()
+			return
+		}
 		if (this.state.screen === 'remote-list') {
 			await this.pushRemoteList()
 			this.notify()
-		} else if (
+			return
+		}
+		if (
 			this.state.screen === 'doc-home' &&
 			this.state.docServerId &&
 			this.state.docProjectId
