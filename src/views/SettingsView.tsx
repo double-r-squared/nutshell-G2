@@ -80,11 +80,15 @@ import {
 import {
 	CHARS_MAX,
 	CHARS_MIN,
+	CHAT_INPUT_HEIGHT_MAX,
+	CHAT_INPUT_HEIGHT_MIN,
+	getChatInputHeight,
 	getIndentMode,
 	getPreviewChars,
 	getTopicChars,
 	getTopicSplit,
 	type IndentMode,
+	setChatInputHeight,
 	setIndentMode,
 	setPreviewChars,
 	setTopicChars,
@@ -1211,6 +1215,7 @@ function LayoutCard() {
 	const [split, setSplit] = useState<number>(() => getTopicSplit())
 	const [topicChars, setTopicCharsLocal] = useState<number>(() => getTopicChars())
 	const [chars, setChars] = useState<number>(() => getPreviewChars())
+	const [chatInputHeight, setChatInputHeightLocal] = useState<number>(() => getChatInputHeight())
 
 	// Trailing-edge debounce: every control change reschedules a single
 	// pending repush. Avoids flooding the bridge with mid-drag pushes
@@ -1262,6 +1267,15 @@ function LayoutCard() {
 		(next: number) => {
 			setChars(next)
 			setPreviewChars(next)
+			schedulePush()
+		},
+		[schedulePush],
+	)
+
+	const onChatInputHeightChange = useCallback(
+		(next: number) => {
+			setChatInputHeightLocal(next)
+			setChatInputHeight(next)
 			schedulePush()
 		},
 		[schedulePush],
@@ -1355,6 +1369,23 @@ function LayoutCard() {
 							step={10}
 							value={chars}
 							onChange={onCharsChange}
+						/>
+					</div>
+					<div>
+						<div className="flex items-center justify-between mb-2">
+							<span className="text-[13px] text-text-dim tracking-[-0.13px]">
+								Chat input height
+							</span>
+							<span className="text-[13px] text-text-dim font-mono">
+								{chatInputHeight} px
+							</span>
+						</div>
+						<Slider
+							min={CHAT_INPUT_HEIGHT_MIN}
+							max={CHAT_INPUT_HEIGHT_MAX}
+							step={4}
+							value={chatInputHeight}
+							onChange={onChatInputHeightChange}
 						/>
 					</div>
 					<div>
