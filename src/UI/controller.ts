@@ -345,7 +345,7 @@ export class GlassesApp {
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
-			paddingLength: 12,
+			paddingLength: 4,
 			containerID: BLANK_ID,
 			containerName: 'blank-status',
 			isEventCapture: 0,
@@ -574,6 +574,11 @@ export class GlassesApp {
 		selectedIndex: number
 		streamText: string
 	}): Promise<void> {
+		// Explicitly navigating to chat from the phone always clears the
+		// soft-hide flag — uiHidden must not survive a phone-driven
+		// screen switch or any subsequent renderCurrent() will re-push blank.
+		this.state.uiHidden = false
+		this.stopBlankTick()
 		this.state.chatTitle = opts.title
 		this.state.chatTopics = opts.topics
 		this.state.chatTopicIndex = opts.selectedIndex
@@ -590,6 +595,8 @@ export class GlassesApp {
 		selectedIndex?: number
 		streamText: string
 	}): Promise<void> {
+		this.state.uiHidden = false
+		this.stopBlankTick()
 		this.state.chatTitle = opts.title
 		if (opts.topics != null) this.state.chatTopics = opts.topics
 		if (opts.selectedIndex != null) this.state.chatTopicIndex = opts.selectedIndex
@@ -1943,6 +1950,20 @@ export class GlassesApp {
 			return
 		}
 
+		// While soft-hidden, only a tap clears the overlay — all other
+		// gestures are no-ops. Mirror of the same guard in handleText.
+		// Without this, sysEvents route through screen-specific handlers
+		// while blank is showing, and any subsequent renderCurrent() call
+		// (e.g. from setChatTopics on the phone side) re-pushes blank.
+		if (this.state.uiHidden) {
+			if (et === OsEventTypeList.CLICK_EVENT) {
+				this.state.uiHidden = false
+				this.stopBlankTick()
+				void this.renderCurrent().then(() => this.notify())
+			}
+			return
+		}
+
 		if (
 			this.state.screen === 'overview' &&
 			(et === OsEventTypeList.SCROLL_TOP_EVENT ||
@@ -2174,14 +2195,10 @@ function paginateBytes(text: string, bytesPerPage: number): string[] {
 // 28 spaces of separation lands the battery near the right edge at
 // the default container width without clipping.
 
-function formatBlankStatus(batteryLevel: number | undefined): string {
-	const time = new Date().toLocaleTimeString([], {
+function formatBlankStatus(_batteryLevel: number | undefined): string {
+	return new Date().toLocaleTimeString([], {
 		hour: '2-digit',
 		minute: '2-digit',
 		hour12: false,
 	})
-	const battery =
-		typeof batteryLevel === 'number' ? `🔋 ${Math.round(batteryLevel)}%` : ''
-	if (!battery) return time
-	return `${time}${' '.repeat(28)}${battery}`
 }
