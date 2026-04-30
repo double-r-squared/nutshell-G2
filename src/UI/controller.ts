@@ -1060,13 +1060,10 @@ export class GlassesApp {
 	}
 
 	private exitChat() {
-		this.state.chatTitle = undefined
-		this.state.chatTopics = undefined
-		this.state.chatTopicIndex = undefined
-		this.state.chatStreamText = undefined
-		this.state.chatStreamPageIndex = undefined
-		this.state.chatDisplayedInput = undefined
-		void this.pushHome(true).then(() => this.notify())
+		// Double-tap from chat-list goes back up the chain to the
+		// sessions picker, not all the way out to home. Chat state
+		// stays cached so re-entering the same session lands instantly.
+		void this.pushChatSessions().then(() => this.notify())
 	}
 
 	private async pushReading() {
