@@ -3,6 +3,7 @@ import {
 	CreateStartUpPageContainer,
 	RebuildPageContainer,
 	ListContainerProperty,
+	ListItemContainerProperty,
 	List_ItemEvent,
 	Sys_ItemEvent,
 	TextContainerProperty,
@@ -337,10 +338,11 @@ export class GlassesApp {
 		if (this.rendering) return false
 		this.rendering = true
 		const status = formatBlankStatus(this.state.batteryLevel)
+		const colW = Math.floor(W / 3)
 		const statusBar = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
-			width: W,
+			width: colW,
 			height: 40,
 			borderWidth: 0,
 			borderColor: 0,
@@ -350,6 +352,48 @@ export class GlassesApp {
 			containerName: 'blank-status',
 			isEventCapture: 0,
 			content: status,
+		})
+		// chat / notes nav tabs — unbordered single-item list containers
+		// so a scroll or click on either navigates immediately to that
+		// mode (capture-on-event). Sit alongside the time in a
+		// [time | chat | notes] row.
+		const chatTab = new ListContainerProperty({
+			xPosition: colW,
+			yPosition: 0,
+			width: colW,
+			height: 40,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 4,
+			containerID: BLANK_ID + 1,
+			containerName: 'blank-chat',
+			isEventCapture: 1,
+			itemContainer: new ListItemContainerProperty({
+				itemCount: 1,
+				itemWidth: colW - 8,
+				isItemSelectBorderEn: 0,
+				itemName: ['  chat'],
+			}),
+		})
+		const notesTab = new ListContainerProperty({
+			xPosition: colW * 2,
+			yPosition: 0,
+			width: W - colW * 2,
+			height: 40,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 4,
+			containerID: BLANK_ID + 2,
+			containerName: 'blank-notes',
+			isEventCapture: 1,
+			itemContainer: new ListItemContainerProperty({
+				itemCount: 1,
+				itemWidth: W - colW * 2 - 8,
+				isItemSelectBorderEn: 0,
+				itemName: ['  notes'],
+			}),
 		})
 		const tap = new TextContainerProperty({
 			xPosition: 0,
@@ -367,8 +411,9 @@ export class GlassesApp {
 		})
 		try {
 			const ok = await this.renderPage('home', {
-				containerTotalNum: 2,
+				containerTotalNum: 4,
 				textObject: [statusBar, tap],
+				listObject: [chatTab, notesTab],
 			})
 			if (!ok) return false
 			this.activeContainerName = 'blank'
@@ -673,6 +718,16 @@ export class GlassesApp {
 		this.chatSendHandler = h
 	}
 
+	// Phone wires a callback for topic-index changes so its selectedIdx
+	// + streamText useMemo can recompute when the user scrolls on the
+	// glasses. Without this, glasses-side scroll moves the chat-list
+	// marker visually but the preview content (driven by phone state)
+	// stays stuck on the original prompt.
+	private chatTopicChangeHandler: ((index: number) => void) | null = null
+	setChatTopicChangeHandler(h: ((index: number) => void) | null): void {
+		this.chatTopicChangeHandler = h
+	}
+
 	// Gesture handlers per screen.
 
 	private handleChatListInput(et: OsEventTypeList) {
@@ -684,9 +739,10 @@ export class GlassesApp {
 			void this.pushChatPrompt().then(() => this.notify())
 			return
 		}
-		// Scroll on the preview — page through the selected topic's
-		// stream content while still on the chat-list view. Cheap UX
-		// win without leaving A.
+		// Scroll changes the selected prompt. Phone owns streamText, so
+		// fire chatTopicChangeHandler to push the new index back to the
+		// phone — its setSelectedIdx triggers the streamText useMemo,
+		// which then comes back via setChatTopics with the new content.
 		if (et === OsEventTypeList.SCROLL_TOP_EVENT || et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
 			const topics = this.state.chatTopics ?? []
 			if (topics.length === 0) return
@@ -695,9 +751,7 @@ export class GlassesApp {
 			const clamped = Math.max(0, Math.min(next, topics.length - 1))
 			if (clamped !== cur) {
 				this.state.chatTopicIndex = clamped
-				// Phone owns streamText for the newly-selected topic; ask
-				// it via the existing notify() callback chain. The phone's
-				// useEffect on chatTopicIndex will call setChatStream.
+				if (this.chatTopicChangeHandler) this.chatTopicChangeHandler(clamped)
 				this.notify()
 				void this.pushChatList()
 			}
@@ -735,6 +789,37 @@ export class GlassesApp {
 				void this.pushChatExpanded().then(() => this.notify())
 			}
 		}
+	}
+
+	// Blank-overlay nav tabs — chat / notes. Click or scroll on either
+	// container clears the soft-hide flag and pushes the corresponding
+	// screen. For chat we restore the most recent session if state has
+	// one cached, otherwise fall back to home (the user starts a chat
+	// from the phone webview).
+	private handleBlankNav(target: 'chat' | 'notes', et: OsEventTypeList) {
+		if (
+			et !== OsEventTypeList.CLICK_EVENT &&
+			et !== OsEventTypeList.SCROLL_TOP_EVENT &&
+			et !== OsEventTypeList.SCROLL_BOTTOM_EVENT
+		) {
+			return
+		}
+		this.state.uiHidden = false
+		this.stopBlankTick()
+		if (target === 'notes') {
+			void this.pushHome(true).then(() => this.notify())
+			return
+		}
+		// chat — restore the last chat-list view if cached.
+		if (this.state.chatTopics && this.state.chatTopics.length > 0) {
+			void this.pushChatList().then(() => this.notify())
+			return
+		}
+		if (this.state.chatTitle != null) {
+			void this.pushChatPrompt().then(() => this.notify())
+			return
+		}
+		void this.pushHome(true).then(() => this.notify())
 	}
 
 	private exitChat() {
@@ -1588,6 +1673,20 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
+		// While the soft-hide overlay is up, the chat/notes nav tabs at
+		// the top are the only valid list sources. Route them to the
+		// blank-nav handler — any other list event is stale.
+		if (this.state.uiHidden) {
+			if (containerName === 'blank-chat') {
+				this.handleBlankNav('chat', et)
+				return
+			}
+			if (containerName === 'blank-notes') {
+				this.handleBlankNav('notes', et)
+				return
+			}
+			return
+		}
 		if (
 			containerName &&
 			this.activeContainerName &&

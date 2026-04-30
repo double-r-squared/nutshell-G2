@@ -310,6 +310,11 @@ function ChatDetailPane({
 		return () => glassesApp.setChatSendHandler(null)
 	}, [glassesApp])
 
+	useEffect(() => {
+		glassesApp.setChatTopicChangeHandler((index) => setSelectedIdx(index))
+		return () => glassesApp.setChatTopicChangeHandler(null)
+	}, [glassesApp])
+
 	// Hand the glasses the right chat screen on mount + re-seed when
 	// session/turn count changes. Empty session → chat-prompt directly
 	// (no topics to pick yet). Populated session → chat-list.
