@@ -749,6 +749,7 @@ export class GlassesApp {
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			if (nextIndex < 0 || !sessions[nextIndex]) return
 			this.state.chatSessionsIndex = nextIndex
+			this.lastNavAt = Date.now()
 			void this.enterSessionFromGlasses(sessions[nextIndex])
 		}
 	}
@@ -1856,6 +1857,18 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
+		// Suppress list-event echo across a recent navigation. Same
+		// guard handleSystem has — without it, a stale listEvent from
+		// the original tap can land on the new screen mid-render and
+		// auto-advance (e.g. blank-menu CLICK → chat-sessions, then
+		// the listEvent's idx=0 echo lands on chat-sessions and enters
+		// the first session immediately).
+		if (
+			et === OsEventTypeList.CLICK_EVENT &&
+			Date.now() - this.lastNavAt < 300
+		) {
+			return
+		}
 		// While soft-hidden, the blank-menu list is the only valid
 		// source. Route its events to handleBlankMenuList; drop anything
 		// else as stale.
@@ -2167,6 +2180,13 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
+		// Same nav-echo guard as handleList / handleSystem.
+		if (
+			et === OsEventTypeList.CLICK_EVENT &&
+			Date.now() - this.lastNavAt < 300
+		) {
+			return
+		}
 		// While soft-hidden, the blank-menu list owns events. Any
 		// text-channel event is stale (the menu is a list, no text
 		// containers capture on this screen).
