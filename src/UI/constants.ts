@@ -53,6 +53,13 @@ export const CHAT_NAV_ID = 14         // topic list (left) on chat-list
 export const CHAT_PREVIEW_ID = 15     // preview (right) on chat-list
 export const CHAT_STREAM_ID = 16      // selected-prompt body — chat-prompt + chat-expanded
 export const CHAT_INPUT_ID = 17       // bordered input region — chat-prompt only
+// Soft-hide overlay nav tabs — [time | chat | notes] in the top 40 px.
+// IDs sit outside the chat-surface range so they don't collide with
+// CHAT_NAV_ID / CHAT_PREVIEW_ID (an earlier attempt that put them at
+// BLANK_ID + 1/+2 silently broke pushBlank because of the overlap).
+export const BLANK_CHAT_ID = 18
+export const BLANK_NOTES_ID = 19
+export const BLANK_TAP_ID = 20
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge

@@ -3,7 +3,6 @@ import {
 	CreateStartUpPageContainer,
 	RebuildPageContainer,
 	ListContainerProperty,
-	ListItemContainerProperty,
 	List_ItemEvent,
 	Sys_ItemEvent,
 	TextContainerProperty,
@@ -45,7 +44,10 @@ import {
 	ASK_ANSWER_BYTES,
 	ASK_MIN_RECORDING_MS,
 	ASK_TEXT_ID,
+	BLANK_CHAT_ID,
 	BLANK_ID,
+	BLANK_NOTES_ID,
+	BLANK_TAP_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
 	CHAT_INPUT_ID,
@@ -339,7 +341,7 @@ export class GlassesApp {
 		this.rendering = true
 		const status = formatBlankStatus(this.state.batteryLevel)
 		const colW = Math.floor(W / 3)
-		const statusBar = new TextContainerProperty({
+		const time = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
 			width: colW,
@@ -353,11 +355,14 @@ export class GlassesApp {
 			isEventCapture: 0,
 			content: status,
 		})
-		// chat / notes nav tabs — unbordered single-item list containers
-		// so a scroll or click on either navigates immediately to that
-		// mode (capture-on-event). Sit alongside the time in a
-		// [time | chat | notes] row.
-		const chatTab = new ListContainerProperty({
+		// chat / notes labels — plain text, unbordered, non-capturing.
+		// Navigation is driven by direction-routed scroll events in
+		// handleSystem (SCROLL_TOP → chat, SCROLL_BOTTOM → notes), which
+		// fits the user's "switch on capture" model without the SDK's
+		// list-item-selection machinery in the way. The earlier list-
+		// container attempt fired phantom selection events on render
+		// that immediately navigated away from the blank view.
+		const chatLabel = new TextContainerProperty({
 			xPosition: colW,
 			yPosition: 0,
 			width: colW,
@@ -366,17 +371,12 @@ export class GlassesApp {
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 4,
-			containerID: BLANK_ID + 1,
+			containerID: BLANK_CHAT_ID,
 			containerName: 'blank-chat',
-			isEventCapture: 1,
-			itemContainer: new ListItemContainerProperty({
-				itemCount: 1,
-				itemWidth: colW - 8,
-				isItemSelectBorderEn: 0,
-				itemName: ['  chat'],
-			}),
+			isEventCapture: 0,
+			content: 'chat',
 		})
-		const notesTab = new ListContainerProperty({
+		const notesLabel = new TextContainerProperty({
 			xPosition: colW * 2,
 			yPosition: 0,
 			width: W - colW * 2,
@@ -385,15 +385,10 @@ export class GlassesApp {
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 4,
-			containerID: BLANK_ID + 2,
+			containerID: BLANK_NOTES_ID,
 			containerName: 'blank-notes',
-			isEventCapture: 1,
-			itemContainer: new ListItemContainerProperty({
-				itemCount: 1,
-				itemWidth: W - colW * 2 - 8,
-				isItemSelectBorderEn: 0,
-				itemName: ['  notes'],
-			}),
+			isEventCapture: 0,
+			content: 'notes',
 		})
 		const tap = new TextContainerProperty({
 			xPosition: 0,
@@ -404,7 +399,7 @@ export class GlassesApp {
 			borderColor: 0,
 			borderRadius: 0,
 			paddingLength: 0,
-			containerID: BLANK_ID + 100,
+			containerID: BLANK_TAP_ID,
 			containerName: 'blank',
 			isEventCapture: 1,
 			content: '',
@@ -412,8 +407,7 @@ export class GlassesApp {
 		try {
 			const ok = await this.renderPage('home', {
 				containerTotalNum: 4,
-				textObject: [statusBar, tap],
-				listObject: [chatTab, notesTab],
+				textObject: [time, chatLabel, notesLabel, tap],
 			})
 			if (!ok) return false
 			this.activeContainerName = 'blank'
@@ -1673,20 +1667,10 @@ export class GlassesApp {
 		containerName: string | undefined,
 	) {
 		if (et === undefined) return
-		// While the soft-hide overlay is up, the chat/notes nav tabs at
-		// the top are the only valid list sources. Route them to the
-		// blank-nav handler — any other list event is stale.
-		if (this.state.uiHidden) {
-			if (containerName === 'blank-chat') {
-				this.handleBlankNav('chat', et)
-				return
-			}
-			if (containerName === 'blank-notes') {
-				this.handleBlankNav('notes', et)
-				return
-			}
-			return
-		}
+		// Drop any list event while soft-hidden — the blank overlay only
+		// has text containers, so a list event here would be stale from
+		// before the screen change.
+		if (this.state.uiHidden) return
 		if (
 			containerName &&
 			this.activeContainerName &&
@@ -2062,12 +2046,21 @@ export class GlassesApp {
 			return
 		}
 
-		// While soft-hidden, only a tap clears the overlay — all other
-		// gestures are no-ops. Mirror of the same guard in handleText.
-		// Without this, sysEvents route through screen-specific handlers
-		// while blank is showing, and any subsequent renderCurrent() call
-		// (e.g. from setChatTopics on the phone side) re-pushes blank.
+		// While soft-hidden, route scroll-by-direction to the chat/notes
+		// nav tabs and treat any click as a restore. The chat/notes
+		// labels themselves are non-capturing text containers, so the
+		// only way to "tap" them is to tap the bottom restore area or
+		// scroll. Click gestures clear the overlay back to whatever
+		// screen the user came from.
 		if (this.state.uiHidden) {
+			if (et === OsEventTypeList.SCROLL_TOP_EVENT) {
+				this.handleBlankNav('chat', et)
+				return
+			}
+			if (et === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+				this.handleBlankNav('notes', et)
+				return
+			}
 			if (et === OsEventTypeList.CLICK_EVENT) {
 				this.state.uiHidden = false
 				this.stopBlankTick()

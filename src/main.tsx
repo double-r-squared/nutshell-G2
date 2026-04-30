@@ -52,6 +52,12 @@ async function main() {
 	const recentIdx = recentId ? items.findIndex((it) => it.id === recentId) : -1
 
 	const state: AppState = {
+		// Default entry point is the blank-overlay menu ([time | chat |
+		// notes]). The underlying screen is still 'home' so a tap on
+		// the restore area lands on the recents list. Browser-extension
+		// push (recentId) bypasses the menu and jumps straight into the
+		// article's overview, which is the "I clicked a link, take me
+		// to it" intent.
 		screen: recentIdx >= 0 ? 'overview' : 'home',
 		items,
 		itemIndex: recentIdx >= 0 ? recentIdx : 0,
@@ -61,6 +67,7 @@ async function main() {
 		docListItems: [],
 		docListIndex: 0,
 		busy: null,
+		uiHidden: recentIdx < 0,
 	}
 
 	const store = createAppStore(state)
