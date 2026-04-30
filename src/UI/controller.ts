@@ -82,7 +82,9 @@ import {
 	overviewPreview,
 	overviewSectionLabels,
 	previewText,
+	windowedNavText,
 } from './long-form-view'
+import { OVERVIEW_WINDOW_SIZE } from './constants'
 import {
 	fullDocumentText,
 	readingBackground,
@@ -225,6 +227,12 @@ export class GlassesApp {
 	private micActive = false
 	private askRecordingStartedAt = 0
 	private busyTickHandle: ReturnType<typeof setInterval> | null = null
+	// Set whenever a click triggers a screen change. handleSystem
+	// suppresses sys-event echoes for a short window so the same tap
+	// doesn't double-fire on the new screen — e.g. blank-menu CLICK →
+	// chat-sessions, then the residual sysEvent CLICK from the same
+	// tap landing on chat-sessions and auto-entering the first session.
+	private lastNavAt = 0
 
 	constructor(bridge: EvenAppBridge, state: AppState) {
 		this.bridge = bridge
@@ -477,9 +485,23 @@ export class GlassesApp {
 		const topics = this.state.chatTopics ?? []
 		const idx = Math.max(0, Math.min(this.state.chatTopicIndex ?? 0, Math.max(0, topics.length - 1)))
 		this.state.chatTopicIndex = idx
-		const navText = formatChatNav(topics, idx)
+		// Same windowed nav formatter the overview screen uses — `>`
+		// marker on the active row, `↑` / `↓` glyphs when more rows
+		// exist beyond the visible window. Keeps the topic-list shape
+		// consistent with the long-form view.
+		const navText = windowedNavText(topics, idx, OVERVIEW_WINDOW_SIZE)
+		// Preview pane also gets a position header (`[i/N] {topic}`)
+		// mirroring the overview's section header. Two visible places
+		// update on every scroll — the nav marker and the preview
+		// header — so the user has a strong cue for "I just moved".
 		const previewSrc = this.state.chatStreamText ?? ''
-		const previewBody = truncBytes(previewSrc, STARTUP_TEXT_BYTES)
+		const headerLine =
+			topics.length > 1 && topics[idx]
+				? `[${idx + 1}/${topics.length}] ${topics[idx]}\n\n`
+				: ''
+		const headerBytes = byteLength(headerLine)
+		const bodyBudget = Math.max(40, STARTUP_TEXT_BYTES - headerBytes)
+		const previewBody = headerLine + truncBytes(previewSrc, bodyBudget)
 		const nav = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -961,6 +983,7 @@ export class GlassesApp {
 			const target: 'chat' | 'notes' = targetIndex === 0 ? 'chat' : 'notes'
 			this.state.blankNavTarget = target
 			this.state.uiHidden = false
+			this.lastNavAt = Date.now()
 			this.stopBlankTick()
 			if (target === 'notes') {
 				void this.pushHome(true).then(() => this.notify())
@@ -2209,6 +2232,17 @@ export class GlassesApp {
 			return
 		}
 
+		// Suppress sys-event echo of the click that just navigated. The
+		// SDK can fire the same tap as both a listEvent (handled in
+		// handleList) and a sysEvent — without this guard the residual
+		// sysEvent CLICK lands on the new screen and auto-advances.
+		if (
+			et === OsEventTypeList.CLICK_EVENT &&
+			Date.now() - this.lastNavAt < 300
+		) {
+			return
+		}
+
 		// While soft-hidden, route any sysEvent gesture to the blank menu
 		// list handler (sysEvent doesn't carry idx, so we lean on the
 		// internal blankNavTarget cursor for SCROLL → toggle and on it
@@ -2412,19 +2446,6 @@ export class GlassesApp {
 	private logEvent(kind: 'list' | 'text' | 'sys', payload: object) {
 		console.debug(`[event:${kind}]`, payload)
 	}
-}
-
-// Render the topic-list nav for chat-list. Topic strings arrive
-// pre-truncated from the phone (which uses the same getTopicChars
-// budget the overview nav uses), so we just decorate the selected
-// row with a leading marker and stack them. Mirrors the visual
-// shape of overviewNavText so the user reads chat-list the same
-// way they read the overview screen.
-function formatChatNav(topics: string[], selectedIdx: number): string {
-	if (topics.length === 0) return ''
-	return topics
-		.map((t, i) => (i === selectedIdx ? `▸ ${t}` : `  ${t}`))
-		.join('\n')
 }
 
 // Split a long stream of text into pages of at most `bytesPerPage`,

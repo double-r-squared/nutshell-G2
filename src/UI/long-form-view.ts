@@ -28,31 +28,42 @@ export function overviewNavText(item: Item, activeSection: number): string {
 		.slice(0, 20)
 		.map((s) => sanitize(s.heading))
 	if (!sanitizedHeadings.length) return '(no sections)'
+	return windowedNavText(sanitizedHeadings, activeSection, OVERVIEW_WINDOW_SIZE)
+}
+
+// Windowed list-nav formatter used by both the overview screen and
+// the chat-list topic nav. Active row is prefixed with `> `, others
+// with two spaces; if the window is offset from the start/end of the
+// list, an `↑` / `↓` glyph row signals there's more above or below.
+// Truncation cap is the user-tunable getTopicChars() so both surfaces
+// share the same column-width budget.
+export function windowedNavText(
+	labels: string[],
+	activeIdx: number,
+	windowSize: number,
+): string {
+	if (!labels.length) return ''
 	const headingMax = getTopicChars()
-	const halfWindow = Math.floor(OVERVIEW_WINDOW_SIZE / 2)
+	const halfWindow = Math.floor(windowSize / 2)
 	let start = Math.max(
 		0,
-		Math.min(
-			activeSection - halfWindow,
-			sanitizedHeadings.length - OVERVIEW_WINDOW_SIZE,
-		),
+		Math.min(activeIdx - halfWindow, labels.length - windowSize),
 	)
-	let end = Math.min(sanitizedHeadings.length, start + OVERVIEW_WINDOW_SIZE)
-	// Reclaim the arrow row when one side has nothing to indicate.
-	if (start === 0 && end < sanitizedHeadings.length) {
-		end = Math.min(sanitizedHeadings.length, end + 1)
+	let end = Math.min(labels.length, start + windowSize)
+	if (start === 0 && end < labels.length) {
+		end = Math.min(labels.length, end + 1)
 	}
-	if (end === sanitizedHeadings.length && start > 0) {
+	if (end === labels.length && start > 0) {
 		start = Math.max(0, start - 1)
 	}
 	const lines: string[] = []
 	if (start > 0) lines.push(centeredGlyph('↑', headingMax))
 	for (let i = start; i < end; i += 1) {
-		const active = i === activeSection
-		const name = trunc(sanitizedHeadings[i], headingMax)
+		const active = i === activeIdx
+		const name = trunc(labels[i], headingMax)
 		lines.push(`${active ? '> ' : '  '}${name}`)
 	}
-	if (end < sanitizedHeadings.length) lines.push(centeredGlyph('↓', headingMax))
+	if (end < labels.length) lines.push(centeredGlyph('↓', headingMax))
 	return lines.join('\n')
 }
 
