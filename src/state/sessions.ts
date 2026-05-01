@@ -160,3 +160,45 @@ export function appendTurn(sessionId: string, turn: Turn): Session | null {
 	save(sorted)
 	return updated
 }
+
+// Update fields on a single turn within a session. Used by the chat
+// streaming flow to write the model's reply back onto an existing
+// Turn once the stream finishes (mirrors patchQA in the notes store).
+export function patchTurn(
+	sessionId: string,
+	turnId: string,
+	patch: Partial<Turn>,
+): Session | null {
+	const items = load()
+	const sIdx = items.findIndex((s) => s.id === sessionId)
+	if (sIdx < 0) return null
+	const tIdx = items[sIdx].turns.findIndex((t) => t.id === turnId)
+	if (tIdx < 0) return null
+	const updatedTurn: Turn = { ...items[sIdx].turns[tIdx], ...patch, id: turnId }
+	const updatedSession: Session = {
+		...items[sIdx],
+		turns: items[sIdx].turns.map((t, i) => (i === tIdx ? updatedTurn : t)),
+		lastActiveAt: Date.now(),
+	}
+	const next = [...items]
+	next[sIdx] = updatedSession
+	save(next)
+	return updatedSession
+}
+
+// Update top-level fields on a session (title, tokenRateMs, etc.).
+// Same shape as patchTurn but for the session itself; renameSession is
+// the convenience wrapper for the title field.
+export function patchSession(
+	sessionId: string,
+	patch: Partial<Omit<Session, 'id' | 'turns'>>,
+): Session | null {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === sessionId)
+	if (idx < 0) return null
+	const updated: Session = { ...items[idx], ...patch, id: sessionId }
+	const next = [...items]
+	next[idx] = updated
+	save(next)
+	return updated
+}

@@ -67,4 +67,9 @@ export interface Session {
 	createdAt: number
 	lastActiveAt?: number
 	turns: Turn[]
+	// Per-session token-stream pacing (ms between glasses pushes during
+	// generation). undefined → default 100; 0 → async mode (full reply
+	// buffered on the phone, glasses show a thinking indicator until
+	// done). Tunable from the chat detail knobs strip.
+	tokenRateMs?: number
 }

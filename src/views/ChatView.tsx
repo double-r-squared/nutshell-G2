@@ -34,6 +34,7 @@ import {
 	useSessions,
 } from '../state/sessions'
 import { useChatKeys } from '../client/chat-ws'
+import { streamPrompt } from '../client/llm-chat'
 import {
 	CHAT_INPUT_HEIGHT_DEFAULT,
 	CHAT_INPUT_HEIGHT_MAX,
@@ -58,6 +59,41 @@ import {
 } from '../client/glasses-layout'
 import { trunc, sanitize } from '../UI/text-utils'
 import { STARTUP_TEXT_BYTES } from '../UI/constants'
+
+// System prompt for the chat surface — derived from the constraints
+// in the existing ingest harnesses (short-form / reformat-note),
+// minus the JSON-output rules they need. Plain ASCII, no markdown,
+// terse-by-default with room to expand when the question requires it.
+const CHAT_SYSTEM_PROMPT = [
+	'You are a wearable AR chat assistant rendered on a heads-up display.',
+	'Replies are plain ASCII text, no markdown, no lists, no code fences.',
+	'Aim to be concise — typical under 200 characters, hard cap 600. Use detail',
+	'only when the question requires it. Don\'t restate the question or preface',
+	'your answer. If asked for code, describe it in prose.',
+].join(' ')
+
+// Number of prior turns to carry into the harness as user/assistant
+// pairs. Skips turns with empty replies (in-flight or errored) so the
+// model doesn't see incomplete context.
+const HARNESS_HISTORY_TURNS = 4
+
+interface ChatMessage {
+	role: 'system' | 'user' | 'assistant'
+	content: string
+}
+
+function buildHarness(session: Session, prompt: string): ChatMessage[] {
+	const messages: ChatMessage[] = [{ role: 'system', content: CHAT_SYSTEM_PROMPT }]
+	const recent = session.turns
+		.filter((t) => t.reply && t.reply.length > 0)
+		.slice(-HARNESS_HISTORY_TURNS)
+	for (const turn of recent) {
+		messages.push({ role: 'user', content: turn.prompt })
+		messages.push({ role: 'assistant', content: turn.reply })
+	}
+	messages.push({ role: 'user', content: prompt })
+	return messages
+}
 
 // Top-level Chat view. Internal navigation is one level deep:
 //
@@ -280,7 +316,65 @@ function ChatDetailPane({
 	useEffect(() => {
 		setSelectedIdx(Math.max(0, turnCount - 1))
 	}, [sessionId, turnCount])
-	const { connected, displayed, send } = useChatKeys(sessionId)
+	// Pending turn — the prompt-and-streaming-reply that hasn't been
+	// committed to session.turns yet. Lives here so the chat-list nav
+	// (driven by session.turns) doesn't grow until the stream finishes,
+	// avoiding the "ghost topic" the user flagged. The stream container
+	// shows pending content during streaming; on done, we appendTurn
+	// and pending clears.
+	const [pending, setPending] = useState<{
+		turnId: string
+		prompt: string
+		reply: string
+		errored?: boolean
+	} | null>(null)
+	const pendingRef = useRef(pending)
+	useEffect(() => { pendingRef.current = pending }, [pending])
+	// Stream callbacks need a stable WS hook subscription; use refs for
+	// the ChatDetailPane-local handlers and have useChatKeys read from
+	// them so we don't re-open the WS on every render.
+	const onTokenCb = useCallback((turnId: string, delta: string) => {
+		setPending((p) => (p && p.turnId === turnId ? { ...p, reply: p.reply + delta } : p))
+	}, [])
+	const onDoneCb = useCallback((turnId: string) => {
+		const p = pendingRef.current
+		if (!p || p.turnId !== turnId || !session) {
+			setPending(null)
+			void glassesApp.clearBusy()
+			return
+		}
+		appendTurn(session.id, {
+			id: p.turnId,
+			prompt: p.prompt,
+			reply: p.reply,
+			createdAt: Date.now(),
+		})
+		setPending(null)
+		void glassesApp.clearBusy()
+	}, [session, glassesApp])
+	const onErrorCb = useCallback((turnId: string, error: string) => {
+		const p = pendingRef.current
+		if (!p || p.turnId !== turnId || !session) {
+			setPending(null)
+			void glassesApp.clearBusy()
+			return
+		}
+		// Commit the turn with the error as the reply so it's visible in
+		// history. User can still scroll back through prior good turns.
+		appendTurn(session.id, {
+			id: p.turnId,
+			prompt: p.prompt,
+			reply: `[error: ${error}]`,
+			createdAt: Date.now(),
+		})
+		setPending(null)
+		void glassesApp.clearBusy()
+	}, [session, glassesApp])
+	const { connected, displayed, send, sendPrompt } = useChatKeys(sessionId, {
+		onToken: onTokenCb,
+		onDone: onDoneCb,
+		onError: onErrorCb,
+	})
 
 	// Pre-truncated topic strings the glasses can render verbatim.
 	// Using getTopicChars so the user's overview-nav width budget
@@ -294,6 +388,17 @@ function ChatDetailPane({
 	}, [session])
 
 	const streamText = useMemo(() => {
+		// Pending overrides committed selection during streaming so the
+		// glasses see the live prompt + tokens building up. Once
+		// pending clears (on done/error), the committed turn is shown
+		// as a regular topic via session.turns.
+		if (pending) {
+			const prompt = sanitize(pending.prompt).trim()
+			const reply = sanitize(pending.reply).trim()
+			if (prompt && reply) return `> ${prompt}\n\n\n${reply}`
+			if (prompt) return `> ${prompt}`
+			return reply
+		}
 		if (!session) return ''
 		const turn = session.turns[selectedIdx]
 		if (!turn) return ''
@@ -302,7 +407,7 @@ function ChatDetailPane({
 		if (prompt && reply) return `> ${prompt}\n\n\n${reply}`
 		if (prompt) return `> ${prompt}`
 		return reply
-	}, [session, selectedIdx])
+	}, [session, selectedIdx, pending])
 
 	// Phone holds the draft; glasses-side single tap on the input
 	// region routes here via setChatSendHandler. Stash the latest
@@ -311,19 +416,35 @@ function ChatDetailPane({
 	const onCommit = useCallback(() => {
 		const text = draftText.trim()
 		if (!text || !session) return
-		// LLM hop is stubbed for now — reply is the prompt reversed.
-		// Lets us exercise the full topic/preview/expanded pipeline
-		// without an actual model call.
-		const reply = text.split('').reverse().join('')
-		appendTurn(session.id, {
-			id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-			prompt: text,
-			reply,
-			createdAt: Date.now(),
-		})
+		if (pendingRef.current) return  // Already streaming — ignore re-fires.
+		const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+		// Stage the prompt as pending — NOT in session.turns yet. Stream
+		// will append tokens to pending.reply; on done we commit via
+		// appendTurn. The chat-list nav stays unchanged until then so
+		// the new topic doesn't appear half-built.
+		setPending({ turnId, prompt: text, reply: '' })
 		setDraftText('')
-		send('')
-	}, [draftText, session, send])
+		send('')                                 // clear glasses input echo
+		void glassesApp.setBusy('openrouter')    // show in-flight glyph
+		streamPrompt({
+			sessionId: session.id,
+			turnId,
+			body: { messages: buildHarness(session, text) },
+			sendPromptViaWS: sendPrompt,
+			onToken: (delta) => onTokenCb(turnId, delta),
+			onDone: () => onDoneCb(turnId),
+			onError: (err) => onErrorCb(turnId, err),
+		})
+	}, [
+		draftText,
+		session,
+		send,
+		sendPrompt,
+		glassesApp,
+		onTokenCb,
+		onDoneCb,
+		onErrorCb,
+	])
 
 	const commitRef = useRef(onCommit)
 	useEffect(() => {
