@@ -66,6 +66,12 @@ export const MENU_LIST_ID = 18
 // list contents.
 export const CHAT_SESSIONS_ID = 21
 export const CHAT_SESSIONS_TITLE_ID = 22
+// 0/999 char counter on chat-prompt — top-right corner, visible only
+// when the input has > 1 char typed. Updated via textContainerUpgrade
+// on every keystroke echo so it doesn't trigger a page rebuild.
+export const CHAT_COUNTER_ID = 23
+export const CHAT_COUNTER_W = 72
+export const CHAT_COUNTER_H = 40
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge

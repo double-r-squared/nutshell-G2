@@ -29,6 +29,7 @@ import {
 	appendTurn,
 	createSession,
 	markSessionActive,
+	patchSession,
 	removeSession,
 	reorderSessions,
 	useSessions,
@@ -76,6 +77,13 @@ const CHAT_SYSTEM_PROMPT = [
 // pairs. Skips turns with empty replies (in-flight or errored) so the
 // model doesn't see incomplete context.
 const HARNESS_HISTORY_TURNS = 4
+
+// Token-rate ceiling for streaming. Per-session via session.tokenRateMs;
+// rate=0 means async mode (full reply on `done`, hero animation in
+// the meantime). Slider in KnobsRow caps at 500 ms.
+const DEFAULT_TOKEN_RATE_MS = 100
+const TOKEN_RATE_MIN_MS = 0
+const TOKEN_RATE_MAX_MS = 500
 
 interface ChatMessage {
 	role: 'system' | 'user' | 'assistant'
@@ -486,11 +494,70 @@ function ChatDetailPane({
 
 	// Reseed topic + stream state on the glasses when selection changes
 	// without bouncing through enterChatList (which would also reset
-	// page index and screen).
+	// page index and screen). During pending streaming this is gated:
+	// see the next effect (token-rate-throttled stream upgrade) and
+	// the async-hero effect after it. Here we only care about
+	// committed selection changes (pending=null) so the chat-list
+	// nav and chat-prompt stream both pick up the new selected turn.
 	useEffect(() => {
 		if (!session || topics.length === 0) return
+		if (pending) return
 		void glassesApp.setChatTopics({ topics, selectedIndex: selectedIdx, streamText })
-	}, [glassesApp, topics, selectedIdx, streamText, session])
+	}, [glassesApp, topics, selectedIdx, streamText, session, pending])
+
+	// Throttled live-stream push during pending. Each token mutates
+	// streamText (via pending.reply); we coalesce those into at most
+	// one glasses upgrade per `tokenRateMs`. Rate=0 means async mode
+	// — phone buffers the tokens silently, the next effect runs the
+	// thinking hero animation in the meantime, and the full reply
+	// lands in one shot when pending clears (commit-on-done).
+	const lastPushAt = useRef(0)
+	const pushTimer = useRef<number | null>(null)
+	useEffect(() => {
+		if (!session || !pending) {
+			if (pushTimer.current != null) {
+				window.clearTimeout(pushTimer.current)
+				pushTimer.current = null
+			}
+			return
+		}
+		const rate = session.tokenRateMs ?? DEFAULT_TOKEN_RATE_MS
+		if (rate <= 0) return  // async mode — hero effect handles visuals
+		const push = () => {
+			lastPushAt.current = Date.now()
+			pushTimer.current = null
+			void glassesApp.setChatStreamLive(streamText)
+		}
+		const elapsed = Date.now() - lastPushAt.current
+		if (elapsed >= rate) {
+			push()
+		} else {
+			if (pushTimer.current != null) window.clearTimeout(pushTimer.current)
+			pushTimer.current = window.setTimeout(push, rate - elapsed)
+		}
+		return () => {
+			if (pushTimer.current != null) {
+				window.clearTimeout(pushTimer.current)
+				pushTimer.current = null
+			}
+		}
+	}, [glassesApp, streamText, pending, session])
+
+	// Async-mode hero: thinking… animation runs while pending and
+	// rate=0. Stops on done (pending → null) or on rate change.
+	useEffect(() => {
+		if (!session) {
+			glassesApp.stopChatHero()
+			return
+		}
+		const rate = session.tokenRateMs ?? DEFAULT_TOKEN_RATE_MS
+		if (pending && rate <= 0) {
+			glassesApp.startChatHero()
+		} else {
+			glassesApp.stopChatHero()
+		}
+		return () => glassesApp.stopChatHero()
+	}, [glassesApp, pending, session])
 
 	// Forward each new echo onto the glasses input region.
 	useEffect(() => {
@@ -538,7 +605,7 @@ function ChatDetailPane({
 				real time. Tap the input region on the glasses to send.
 			</div>
 
-			<KnobsRow glassesApp={glassesApp} />
+			<KnobsRow glassesApp={glassesApp} session={session} />
 
 
 			<div className="flex-1 min-h-0 p-3">
@@ -596,11 +663,21 @@ function ChatDetailPane({
 // card uses, then triggers a glasses repush so the change shows up
 // immediately. Mirrors the layout knobs (input height, topic split,
 // topic chars, preview chars).
-function KnobsRow({ glassesApp }: { glassesApp: { repush: () => Promise<void> } }) {
+function KnobsRow({
+	glassesApp,
+	session,
+}: {
+	glassesApp: { repush: () => Promise<void> }
+	session: Session
+}) {
 	const [inputH, setInputH] = useState(getChatInputHeight())
 	const [split, setSplit] = useState(getTopicSplit())
 	const [topicCh, setTopicCh] = useState(getTopicChars())
 	const [previewCh, setPreviewCh] = useState(getPreviewChars())
+	const [tokenRate, setTokenRate] = useState(session.tokenRateMs ?? DEFAULT_TOKEN_RATE_MS)
+	useEffect(() => {
+		setTokenRate(session.tokenRateMs ?? DEFAULT_TOKEN_RATE_MS)
+	}, [session.id, session.tokenRateMs])
 
 	const onInputH = useCallback(
 		(v: number) => {
@@ -633,6 +710,16 @@ function KnobsRow({ glassesApp }: { glassesApp: { repush: () => Promise<void> } 
 			void glassesApp.repush()
 		},
 		[glassesApp],
+	)
+	// Per-session — patch instead of writing through a global setter.
+	// 0 puts the session into async mode (full reply on done, hero
+	// animation while pending).
+	const onTokenRate = useCallback(
+		(v: number) => {
+			setTokenRate(v)
+			patchSession(session.id, { tokenRateMs: v })
+		},
+		[session.id],
 	)
 
 	return (
@@ -673,6 +760,16 @@ function KnobsRow({ glassesApp }: { glassesApp: { repush: () => Promise<void> } 
 				onChange={onPreviewCh}
 				defaultLabel={CHARS_DEFAULT}
 			/>
+			<KnobSlider
+				label="token rate · per-session"
+				value={tokenRate}
+				min={TOKEN_RATE_MIN_MS}
+				max={TOKEN_RATE_MAX_MS}
+				step={20}
+				onChange={onTokenRate}
+				defaultLabel={DEFAULT_TOKEN_RATE_MS}
+				badge={tokenRate === 0 ? 'async' : undefined}
+			/>
 		</div>
 	)
 }
@@ -685,6 +782,7 @@ function KnobSlider({
 	step,
 	onChange,
 	defaultLabel,
+	badge,
 }: {
 	label: string
 	value: number
@@ -693,6 +791,7 @@ function KnobSlider({
 	step: number
 	onChange: (v: number) => void
 	defaultLabel: number
+	badge?: string
 }) {
 	return (
 		<label className="flex items-center gap-2">
@@ -707,7 +806,9 @@ function KnobSlider({
 				className="flex-1 accent-accent"
 				aria-label={`${label} (${min}-${max}, default ${defaultLabel})`}
 			/>
-			<span className="w-[34px] text-right tabular-nums">{value}</span>
+			<span className="w-[34px] text-right tabular-nums">
+				{badge ?? value}
+			</span>
 		</label>
 	)
 }

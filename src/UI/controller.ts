@@ -50,6 +50,9 @@ import {
 	MENU_LIST_ID,
 	BUSY_ID,
 	BUSY_TICK_MS,
+	CHAT_COUNTER_H,
+	CHAT_COUNTER_ID,
+	CHAT_COUNTER_W,
 	CHAT_INPUT_ID,
 	CHAT_NAV_ID,
 	CHAT_PREVIEW_ID,
@@ -575,6 +578,7 @@ export class GlassesApp {
 		const inputTop = H - inputHeight
 		const streamText = truncBytes(this.state.chatStreamText ?? '', STARTUP_TEXT_BYTES)
 		const inputText = this.state.chatDisplayedInput ?? ''
+		const counterText = formatChatCounter(inputText)
 		const stream = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -603,10 +607,27 @@ export class GlassesApp {
 			isEventCapture: 1,
 			content: inputText || ' ',
 		})
+		// 0/999 counter — top-right corner. Always rendered so we can
+		// `textContainerUpgrade` it without rebuilds; visibility is
+		// controlled by the content (empty string when ≤1 char).
+		const counter = new TextContainerProperty({
+			xPosition: W - CHAT_COUNTER_W - 4,
+			yPosition: 4,
+			width: CHAT_COUNTER_W,
+			height: CHAT_COUNTER_H,
+			borderWidth: 0,
+			borderColor: 0,
+			borderRadius: 0,
+			paddingLength: 4,
+			containerID: CHAT_COUNTER_ID,
+			containerName: 'chat-counter',
+			isEventCapture: 0,
+			content: counterText || ' ',
+		})
 		try {
 			const ok = await this.renderPage('chat-prompt', {
-				containerTotalNum: 2,
-				textObject: [stream, input],
+				containerTotalNum: 3,
+				textObject: [stream, input, counter],
 			})
 			if (!ok) return false
 			this.state.screen = 'chat-prompt'
@@ -898,6 +919,10 @@ export class GlassesApp {
 	// Live update of the input region's text. Cheap incremental
 	// upgrade — only the chat-input container is mutated. Only meaningful
 	// on chat-prompt; on chat-expanded the input region isn't rendered.
+	// Also refreshes the 0/999 counter container (top-right of chat-
+	// prompt) — visibility is encoded in the rendered text (empty
+	// string when ≤1 char), so this single upgrade covers both
+	// "show new count" and "hide counter".
 	async updateChatInput(text: string): Promise<void> {
 		if (this.state.screen !== 'chat-prompt') {
 			// Still keep state in sync so returning to chat-prompt shows
@@ -907,18 +932,97 @@ export class GlassesApp {
 		}
 		this.state.chatDisplayedInput = text
 		const content = text || ' '
+		const counter = formatChatCounter(text) || ' '
+		try {
+			await Promise.all([
+				this.bridge.textContainerUpgrade(
+					new TextContainerUpgrade({
+						containerID: CHAT_INPUT_ID,
+						containerName: 'chat-input',
+						contentOffset: 0,
+						contentLength: content.length,
+						content,
+					}),
+				),
+				this.bridge.textContainerUpgrade(
+					new TextContainerUpgrade({
+						containerID: CHAT_COUNTER_ID,
+						containerName: 'chat-counter',
+						contentOffset: 0,
+						contentLength: counter.length,
+						content: counter,
+					}),
+				),
+			])
+		} catch (err) {
+			console.warn(`[chat] input upgrade failed: ${err instanceof Error ? err.message : err}`)
+		}
+	}
+
+	// Lightweight stream-content update — used during token streaming
+	// so each delta mutates only the stream container instead of
+	// rebuilding the whole chat-prompt page (input region + counter
+	// stay untouched). Falls back to setChatStream (full rebuild) if
+	// not on chat-prompt.
+	async setChatStreamLive(streamText: string): Promise<void> {
+		this.state.chatStreamText = streamText
+		this.state.chatStreamPageIndex = 0
+		if (this.state.screen !== 'chat-prompt') {
+			// Defer to the heavier path so other screens (chat-list,
+			// chat-expanded) still re-render with the new content.
+			await this.setChatStream(streamText)
+			return
+		}
+		const content = truncBytes(streamText, STARTUP_TEXT_BYTES) || '(no content yet)'
 		try {
 			await this.bridge.textContainerUpgrade(
 				new TextContainerUpgrade({
-					containerID: CHAT_INPUT_ID,
-					containerName: 'chat-input',
+					containerID: CHAT_STREAM_ID,
+					containerName: 'chat-stream',
 					contentOffset: 0,
-					contentLength: content.length,
+					contentLength: byteLength(content),
 					content,
 				}),
 			)
 		} catch (err) {
-			console.warn(`[chat] input upgrade failed: ${err instanceof Error ? err.message : err}`)
+			console.warn(`[chat] stream upgrade failed: ${err instanceof Error ? err.message : err}`)
+		}
+	}
+
+	// Async-mode thinking animation. Runs only while the user has set
+	// per-session tokenRateMs to 0 — phone buffers tokens silently and
+	// the glasses cycle through a hero animation on the stream
+	// container so the user knows something is happening. Uses the
+	// same textContainerUpgrade tick pattern as the busy indicator.
+	private chatHeroTickHandle: ReturnType<typeof setInterval> | null = null
+	startChatHero(): void {
+		if (this.chatHeroTickHandle != null) return
+		const dots = ['.', '..', '...']
+		let tick = 0
+		const update = () => {
+			if (this.state.screen !== 'chat-prompt') return
+			const content = `thinking${dots[tick % dots.length]}`
+			tick += 1
+			void this.bridge
+				.textContainerUpgrade(
+					new TextContainerUpgrade({
+						containerID: CHAT_STREAM_ID,
+						containerName: 'chat-stream',
+						contentOffset: 0,
+						contentLength: byteLength(content),
+						content,
+					}),
+				)
+				.catch(() => {})
+		}
+		update()
+		this.chatHeroTickHandle = setInterval(update, BUSY_TICK_MS)
+	}
+
+	stopChatHero(): void {
+		if (this.chatHeroTickHandle != null) {
+			clearInterval(this.chatHeroTickHandle)
+			this.chatHeroTickHandle = null
 		}
 	}
 
@@ -2604,6 +2708,15 @@ function streamTextForTurn(turn: { prompt?: string; reply?: string } | undefined
 	if (prompt && reply) return `> ${prompt}\n\n\n${reply}`
 	if (prompt) return `> ${prompt}`
 	return reply
+}
+
+// 0/999 counter content. Hidden (single space) until the user has
+// typed more than one char so the counter doesn't sit there saying
+// "1/999" the moment they touch the keyboard.
+function formatChatCounter(input: string): string {
+	const len = input.length
+	if (len <= 1) return ''
+	return `${len}/${STARTUP_TEXT_BYTES}`
 }
 
 function formatMenuTime(_batteryLevel: number | undefined): string {
