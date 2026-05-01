@@ -115,7 +115,18 @@ function buildHarness(session: Session, prompt: string): ChatMessage[] {
 type Pane = { kind: 'list' } | { kind: 'detail'; sessionId: string }
 
 export function ChatView() {
+	const { glassesApp } = useAppCtx()
 	const [pane, setPane] = useState<Pane>({ kind: 'list' })
+
+	// Glasses → phone unity. When the glasses leave the chat surface
+	// (chat-list double-tap → chat-sessions, or chat-sessions double-
+	// tap → menu), the controller fires chatLeftHandler. Phone closes
+	// any open chat detail pane in lockstep so what the user sees on
+	// the webview matches what's on the glasses.
+	useEffect(() => {
+		glassesApp.setChatLeftHandler(() => setPane({ kind: 'list' }))
+		return () => glassesApp.setChatLeftHandler(null)
+	}, [glassesApp])
 
 	if (pane.kind === 'list') {
 		return <SessionsListPane onOpen={(id) => setPane({ kind: 'detail', sessionId: id })} />
@@ -616,6 +627,14 @@ function ChatDetailPane({
 						setDraftText(text)
 						send(text)
 					}}
+					onFocus={() => {
+						// Surface the input region on glasses the moment the
+						// user touches the keyboard. No-op if glasses are
+						// already on chat-prompt; pushes there from chat-list
+						// or chat-expanded. Doesn't yank a user looking at a
+						// non-chat screen back into chat.
+						void glassesApp.ensureChatPrompt()
+					}}
 					onKeyDown={(e) => {
 						if (e.key === 'Enter' && !e.shiftKey) {
 							e.preventDefault()
@@ -777,13 +796,18 @@ function ChatHistoryView({
 	)
 }
 
-// Compact glasses-layout knobs strip on the chat detail pane. Lets the
-// user tab between sliders and adjust with arrow keys without leaving
-// the chat tab — built primarily as a testbed for a fuller keyboard-
-// driven nav mode. Each slider mirrors the same setter the Settings
-// card uses, then triggers a glasses repush so the change shows up
-// immediately. Mirrors the layout knobs (input height, topic split,
-// topic chars, preview chars).
+// Compact glasses-layout knobs strip on the chat detail pane.
+// Collapsible — most users won't touch these per-session, so the
+// banner-with-chevron pattern keeps the chat history pane the focus.
+// Open/closed state is persisted globally (one user pref across all
+// sessions) under nutshell:chat:knobs-collapsed; default closed.
+//
+// Sliders mirror the same setters the Settings card uses (input
+// height, topic split, topic chars, preview chars are global; token
+// rate is per-session via patchSession). Each change triggers a
+// glasses repush so adjustments are visible immediately.
+const KNOBS_COLLAPSED_KEY = 'nutshell:chat:knobs-collapsed'
+
 function KnobsRow({
 	glassesApp,
 	session,
@@ -791,6 +815,15 @@ function KnobsRow({
 	glassesApp: { repush: () => Promise<void> }
 	session: Session
 }) {
+	const [collapsed, setCollapsedState] = useState(() => {
+		// Default collapsed if no value stored. Anything other than the
+		// literal 'false' string is collapsed — first launch lands here.
+		return localStorage.getItem(KNOBS_COLLAPSED_KEY) !== 'false'
+	})
+	const setCollapsed = (next: boolean) => {
+		setCollapsedState(next)
+		localStorage.setItem(KNOBS_COLLAPSED_KEY, next ? 'true' : 'false')
+	}
 	const [inputH, setInputH] = useState(getChatInputHeight())
 	const [split, setSplit] = useState(getTopicSplit())
 	const [topicCh, setTopicCh] = useState(getTopicChars())
@@ -844,53 +877,74 @@ function KnobsRow({
 	)
 
 	return (
-		<div className="flex flex-col gap-1.5 px-4 py-2 border-b border-border text-[11px] text-text-dim">
-			<KnobSlider
-				label="input h"
-				value={inputH}
-				min={CHAT_INPUT_HEIGHT_MIN}
-				max={CHAT_INPUT_HEIGHT_MAX}
-				step={4}
-				onChange={onInputH}
-				defaultLabel={CHAT_INPUT_HEIGHT_DEFAULT}
-			/>
-			<KnobSlider
-				label="topic split"
-				value={split}
-				min={SPLIT_MIN}
-				max={SPLIT_MAX}
-				step={4}
-				onChange={onSplit}
-				defaultLabel={SPLIT_DEFAULT}
-			/>
-			<KnobSlider
-				label="topic chars"
-				value={topicCh}
-				min={TOPIC_CHARS_MIN}
-				max={TOPIC_CHARS_MAX}
-				step={1}
-				onChange={onTopicCh}
-				defaultLabel={TOPIC_CHARS_DEFAULT}
-			/>
-			<KnobSlider
-				label="preview chars"
-				value={previewCh}
-				min={CHARS_MIN}
-				max={CHARS_MAX}
-				step={10}
-				onChange={onPreviewCh}
-				defaultLabel={CHARS_DEFAULT}
-			/>
-			<KnobSlider
-				label="token rate · per-session"
-				value={tokenRate}
-				min={TOKEN_RATE_MIN_MS}
-				max={TOKEN_RATE_MAX_MS}
-				step={20}
-				onChange={onTokenRate}
-				defaultLabel={DEFAULT_TOKEN_RATE_MS}
-				badge={tokenRate === 0 ? 'async' : undefined}
-			/>
+		<div className="border-b border-border text-[11px] text-text-dim">
+			<button
+				type="button"
+				onClick={() => setCollapsed(!collapsed)}
+				className="w-full flex items-center justify-between gap-3 px-4 py-2 hover:bg-surface-light transition-colors"
+				aria-expanded={!collapsed}
+				aria-label="Toggle layout knobs"
+			>
+				<span className="text-[12px] tracking-[-0.12px]">
+					Layout · token rate
+				</span>
+				<span
+					className={`text-[10px] transition-transform ${collapsed ? '' : 'rotate-180'}`}
+					aria-hidden
+				>
+					▾
+				</span>
+			</button>
+			{!collapsed && (
+				<div className="flex flex-col gap-1.5 px-4 pb-2">
+					<KnobSlider
+						label="input h"
+						value={inputH}
+						min={CHAT_INPUT_HEIGHT_MIN}
+						max={CHAT_INPUT_HEIGHT_MAX}
+						step={4}
+						onChange={onInputH}
+						defaultLabel={CHAT_INPUT_HEIGHT_DEFAULT}
+					/>
+					<KnobSlider
+						label="topic split"
+						value={split}
+						min={SPLIT_MIN}
+						max={SPLIT_MAX}
+						step={4}
+						onChange={onSplit}
+						defaultLabel={SPLIT_DEFAULT}
+					/>
+					<KnobSlider
+						label="topic chars"
+						value={topicCh}
+						min={TOPIC_CHARS_MIN}
+						max={TOPIC_CHARS_MAX}
+						step={1}
+						onChange={onTopicCh}
+						defaultLabel={TOPIC_CHARS_DEFAULT}
+					/>
+					<KnobSlider
+						label="preview chars"
+						value={previewCh}
+						min={CHARS_MIN}
+						max={CHARS_MAX}
+						step={10}
+						onChange={onPreviewCh}
+						defaultLabel={CHARS_DEFAULT}
+					/>
+					<KnobSlider
+						label="token rate · per-session"
+						value={tokenRate}
+						min={TOKEN_RATE_MIN_MS}
+						max={TOKEN_RATE_MAX_MS}
+						step={20}
+						onChange={onTokenRate}
+						defaultLabel={DEFAULT_TOKEN_RATE_MS}
+						badge={tokenRate === 0 ? 'async' : undefined}
+					/>
+				</div>
+			)}
 		</div>
 	)
 }

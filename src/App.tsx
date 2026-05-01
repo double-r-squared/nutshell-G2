@@ -129,7 +129,14 @@ export function App({ bridgeReady }: AppProps) {
 		console.info(`[reconcile] discarded ${items.length} server-only notes`)
 	}, [])
 
-	const showGear = tab === 'notes'
+	// Settings gear is visible from both tabs now (per 0.27.0). Pressing
+	// from the chat tab routes to notes + settings — settings is not
+	// chat-specific. The Home icon (settings → notes) flips view back
+	// only when we're on the notes tab.
+	const onGear = useCallback(() => {
+		setTab('notes')
+		setView('settings')
+	}, [setTab])
 
 	const header = (
 		<div className="px-3 pt-2 pb-1 flex items-center gap-2">
@@ -145,22 +152,18 @@ export function App({ bridgeReady }: AppProps) {
 					onValueChange={(v) => setTab(v as TabKey)}
 				/>
 			</div>
-			{showGear ? (
-				view === 'notes' ? (
-					<IconButton
-						label="Settings"
-						onClick={() => setView('settings')}
-						icon={<IcMenuGear width={22} height={22} />}
-					/>
-				) : (
-					<IconButton
-						label="Home"
-						onClick={() => setView('notes')}
-						icon={<IcMenuHome width={22} height={22} />}
-					/>
-				)
+			{tab === 'notes' && view === 'settings' ? (
+				<IconButton
+					label="Home"
+					onClick={() => setView('notes')}
+					icon={<IcMenuHome width={22} height={22} />}
+				/>
 			) : (
-				<div className="size-9" />
+				<IconButton
+					label="Settings"
+					onClick={onGear}
+					icon={<IcMenuGear width={22} height={22} />}
+				/>
 			)}
 		</div>
 	)
@@ -169,12 +172,12 @@ export function App({ bridgeReady }: AppProps) {
 		<>
 			<ServerUpdatingBanner />
 			<AppShell header={header}>
-				{tab === 'chat' ? (
-					<ChatView />
-				) : view === 'notes' ? (
-					<NotesView />
-				) : (
+				{tab === 'notes' && view === 'settings' ? (
 					<SettingsView bridgeReady={bridgeReady} />
+				) : tab === 'chat' ? (
+					<ChatView />
+				) : (
+					<NotesView />
 				)}
 			</AppShell>
 			<SyncDiscardFlow

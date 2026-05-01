@@ -70,7 +70,7 @@ export const CHAT_SESSIONS_TITLE_ID = 22
 // when the input has > 1 char typed. Updated via textContainerUpgrade
 // on every keystroke echo so it doesn't trigger a page rebuild.
 export const CHAT_COUNTER_ID = 23
-export const CHAT_COUNTER_W = 72
+export const CHAT_COUNTER_W = 96
 export const CHAT_COUNTER_H = 40
 export const BUSY_W = 56
 export const BUSY_H = 40

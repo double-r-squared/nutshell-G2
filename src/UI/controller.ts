@@ -504,9 +504,23 @@ export class GlassesApp {
 	// arrives in full and is paged on the glasses side using
 	// STARTUP_TEXT_BYTES (matching the reading view's contract).
 
+	// True while a chat-list rebuild is in flight; reset to false on
+	// every push completion. Used together with chatListRenderQueued
+	// (below) to retry a render that arrived while another was busy.
+	// The streaming-preview bug we shipped 0.27.0 to fix: scrolling
+	// fired pushChatList immediately AND triggered a second pushChatList
+	// via the phone's setChatTopics callback. The second was dropped
+	// because rendering=true, leaving the preview stuck on the previous
+	// turn's content. Queueing closes that gap without changing
+	// callers.
+	private chatListRenderQueued = false
 	private async pushChatList() {
-		if (this.rendering) return false
+		if (this.rendering) {
+			this.chatListRenderQueued = true
+			return false
+		}
 		this.rendering = true
+		this.chatListRenderQueued = false
 		const split = getTopicSplit()
 		const topics = this.state.chatTopics ?? []
 		const idx = Math.max(0, Math.min(this.state.chatTopicIndex ?? 0, Math.max(0, topics.length - 1)))
@@ -567,6 +581,13 @@ export class GlassesApp {
 			return true
 		} finally {
 			this.rendering = false
+			// Re-fire if a render came in while we were busy. The state
+			// has whatever the latest call set (chatStreamText etc.),
+			// so the next render picks up the freshest values.
+			if (this.chatListRenderQueued) {
+				this.chatListRenderQueued = false
+				void this.pushChatList()
+			}
 		}
 	}
 
@@ -618,7 +639,11 @@ export class GlassesApp {
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
-			paddingLength: 4,
+			// 2 px padding (was 4) + wider container so '999/999' fits
+			// on one line without wrapping into the SDK's scroll-mode
+			// fallback. Same gotcha that bit BUSY_H — proportional font
+			// + tight box → silent wrap.
+			paddingLength: 2,
 			containerID: CHAT_COUNTER_ID,
 			containerName: 'chat-counter',
 			isEventCapture: 0,
@@ -802,7 +827,9 @@ export class GlassesApp {
 		})
 		const sessions = getSessions()
 		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-			// Back to the menu.
+			// Back to the menu — and propagate to the phone so it can
+			// close the chat detail pane in lockstep.
+			if (this.chatLeftHandler) this.chatLeftHandler()
 			this.state.uiHidden = true
 			void this.pushMenu().then(() => this.notify())
 			return
@@ -901,6 +928,20 @@ export class GlassesApp {
 			await this.renderCurrent()
 			this.notify()
 		}
+	}
+
+	// Push glasses to chat-prompt if they're somewhere else in the
+	// chat surface (chat-list / chat-expanded). Used by the phone-side
+	// textarea onFocus so the input region appears on glasses the
+	// instant the user touches the keyboard. No-op if already on
+	// chat-prompt or off the chat surface entirely (don't yank a user
+	// looking at notes back into chat).
+	async ensureChatPrompt(): Promise<void> {
+		const screen = this.state.screen
+		if (screen === 'chat-prompt') return
+		if (screen !== 'chat-list' && screen !== 'chat-expanded') return
+		await this.pushChatPrompt()
+		this.notify()
 	}
 
 	async setChatStream(streamText: string): Promise<void> {
@@ -1044,6 +1085,17 @@ export class GlassesApp {
 		this.chatTopicChangeHandler = h
 	}
 
+	// Phone-side hook for "user left the chat surface entirely" — fired
+	// when the glasses transition out of the last chat-* screen
+	// (chat-sessions → menu via double-tap). Phone uses this to close
+	// the chat detail pane so the webview stays in sync with the
+	// glasses. The chat-list double-tap (which goes back to
+	// chat-sessions) is intra-chat navigation and does NOT fire this.
+	private chatLeftHandler: (() => void) | null = null
+	setChatLeftHandler(h: (() => void) | null): void {
+		this.chatLeftHandler = h
+	}
+
 	// Gesture handlers per screen.
 
 	private handleChatListInput(et: OsEventTypeList) {
@@ -1178,6 +1230,9 @@ export class GlassesApp {
 		// Double-tap from chat-list goes back up the chain to the
 		// sessions picker, not all the way out to home. Chat state
 		// stays cached so re-entering the same session lands instantly.
+		// chatLeftHandler fires so the phone can close its chat detail
+		// pane in lockstep — keeps the webview and the glasses in sync.
+		if (this.chatLeftHandler) this.chatLeftHandler()
 		void this.pushChatSessions().then(() => this.notify())
 	}
 
