@@ -23,8 +23,48 @@
 
 import { encryptedFetch } from './crypto'
 import { getActiveServer } from './doc-session'
-import { isWelcomeDismissed } from '../store'
+import { getItem, setItem } from '../persistence'
 import type { Item } from '../types'
+
+// Auto-sync toggle. When ON (default), reconcile fetches server-only
+// notes silently and shows a brief "Syncing…" overlay. When OFF,
+// the user gets the SyncDiscardFlow modal as before so they can
+// pick per-note. Stored in bridge persistence so it survives the
+// webview being repackaged.
+const AUTO_SYNC_KEY = 'nutshell:notes:auto-sync'
+
+export function getAutoSync(): boolean {
+	const raw = getItem(AUTO_SYNC_KEY)
+	if (raw == null) return true        // default ON
+	return raw === 'true'
+}
+
+export function setAutoSync(value: boolean): void {
+	setItem(AUTO_SYNC_KEY, value ? 'true' : 'false')
+}
+
+// Fetch the last non-empty line of either the server or updater log
+// from the connected server's /logs/peek endpoint. Returns null when
+// no server is connected or the request fails. Empty string for
+// `line` means the file exists but had no non-empty lines yet.
+export async function peekServerLog(
+	kind: 'server' | 'updater',
+): Promise<{ line: string; path: string | null } | null> {
+	const server = getActiveServer()
+	if (!server) return null
+	const base = server.url.replace(/\/$/, '')
+	try {
+		const res = await encryptedFetch(`${base}/logs/peek`, server.key, { kind })
+		if (res.status !== 200) return null
+		const body = JSON.parse(res.plaintext) as { line?: unknown; path?: unknown }
+		return {
+			line: typeof body.line === 'string' ? body.line : '',
+			path: typeof body.path === 'string' ? body.path : null,
+		}
+	} catch {
+		return null
+	}
+}
 
 // ── Wire shapes ──────────────────────────────────────────────────────────────
 
@@ -105,18 +145,12 @@ export async function reconcileWithServer(localItems: Item[]): Promise<Reconcile
 	}
 
 	const localIds = new Set(localItems.map((i) => i.id))
-	// Exclude the welcome note from serverOnly when the user has
-	// dismissed it. The server keeps `item-welcome.json` tracked so
-	// fresh installs see it, and the auto-updater force-restores any
-	// local edits to it on every push (see updater's AUTO_OVERRIDE list).
-	// Without this filter, the user-dismissed-locally case would prompt
-	// "1 file out of sync" forever.
-	const welcomeDismissed = isWelcomeDismissed()
-	const serverOnly = serverList.filter((s) => {
-		if (localIds.has(s.id)) return false
-		if (s.id === 'item-welcome' && welcomeDismissed) return false
-		return true
-	})
+	// All server items not present locally count as serverOnly. Welcome
+	// flows through this list like any other note now (server 0.10.0+
+	// rewrites the welcome on every restart from a template — there's
+	// no persistent "I dismissed this" state to enforce, and the auto-
+	// sync toggle handles the fetch silently when on).
+	const serverOnly = serverList.filter((s) => !localIds.has(s.id))
 
 	console.info(
 		`[notes-sync] reconcile — ${uploaded} pushed${failed ? `, ${failed} failed` : ''}, ` +

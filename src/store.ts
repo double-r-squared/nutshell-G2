@@ -4,7 +4,6 @@ import { getItem, removeItem as removeStoredKey, setItem } from './persistence'
 const ITEMS_KEY = 'universal-reader:items'
 const RECENT_KEY = 'universal-reader:recent-id'
 const DEMO_PURGE_KEY = 'nutshell:demo-purged'
-const WELCOME_DISMISSED_KEY = 'nutshell:welcome-dismissed'
 const RECENT_WINDOW_MS = 60_000
 
 const LEGACY_DEMO_IDS = new Set(['item-climate', 'item-memo'])
@@ -113,23 +112,14 @@ function purgeEphemeralQAs(items: Item[]): Item[] {
   return next
 }
 
-// If the user has dismissed the welcome note but bridge persistence
-// resurrects it (e.g. async write didn't flush before the app closed),
-// strip it on next load. The dismissed flag is the source of truth.
-function purgeDismissedWelcome(items: Item[]): Item[] {
-  if (!isWelcomeDismissed()) return items
-  const next = items.filter((it) => it.id !== 'item-welcome')
-  if (next.length !== items.length) setItem(ITEMS_KEY, JSON.stringify(next))
-  return next
-}
-
-// Exposed so notes-sync can skip the welcome note in serverOnly diffs.
-// Server keeps welcome as a tracked file (auto-restored on every push)
-// but a user who deleted it locally shouldn't be re-prompted to sync
-// every time the phone reconnects.
-export function isWelcomeDismissed(): boolean {
-  return getItem(WELCOME_DISMISSED_KEY) === '1'
-}
+// Welcome dismissal mechanism removed in 0.26.0. With the server-
+// 0.10.0 welcome refresh model, welcome lives in
+// ${NUTSHELL_HOME}/notes and gets rewritten on every server start
+// — there's no "I deleted it, please don't bring it back" semantics
+// the phone can enforce. If the user wants the welcome gone for a
+// session, they delete it locally; on next sync it'll come back.
+// That's the deal: welcome is a release-notes channel, not user
+// content. Notes-sync no longer skips it in serverOnly diffs.
 
 function refreshWelcomeContent(items: Item[]): Item[] {
   const welcomeSeed = DUMMY_ITEMS.find((it) => it.id === 'item-welcome')
@@ -157,11 +147,7 @@ function refreshWelcomeContent(items: Item[]): Item[] {
 
 export function loadItems(): Item[] {
   const raw = getItem(ITEMS_KEY)
-  const welcomeDismissed = getItem(WELCOME_DISMISSED_KEY) === '1'
-
-  // Once the user has dismissed the welcome note, never re-seed it -- even
-  // if storage gets wiped (Even Hub repackaging clears the WebView origin).
-  const seed = welcomeDismissed ? [] : DUMMY_ITEMS
+  const seed = DUMMY_ITEMS
 
   if (!raw) {
     setItem(ITEMS_KEY, JSON.stringify(seed))
@@ -172,9 +158,7 @@ export function loadItems(): Item[] {
     const parsed = JSON.parse(raw)
     if (Array.isArray(parsed))
       return sortByActive(
-        refreshWelcomeContent(
-          purgeDismissedWelcome(purgeEphemeralQAs(purgeLegacyDemos(parsed))),
-        ),
+        refreshWelcomeContent(purgeEphemeralQAs(purgeLegacyDemos(parsed))),
       )
   } catch {}
   setItem(ITEMS_KEY, JSON.stringify(seed))
@@ -215,7 +199,6 @@ export function addItem(item: Item) {
 export function removeItem(id: string): Item[] {
   const items = loadItems().filter((it) => it.id !== id)
   saveItems(items)
-  if (id === 'item-welcome') setItem(WELCOME_DISMISSED_KEY, '1')
   return items
 }
 

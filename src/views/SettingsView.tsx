@@ -101,6 +101,7 @@ import {
 import { parseConnectPayload, scanQrFromCamera } from '../qr-scanner'
 import { installDebugConsole } from '../debug-console'
 import { runReconcile } from '../App'
+import { getAutoSync, peekServerLog, setAutoSync } from '../client/notes-sync'
 import { InfoPopover } from '../components/InfoPopover'
 import { BugReportCard } from '../components/BugReportCard'
 import {
@@ -802,6 +803,7 @@ function NutshellServerCard() {
 										/>
 									)}
 								</dl>
+								<AutoSyncToggle />
 								{/* Wide destructive action — spans the card width so it
 								    reads as the primary footer for the expanded panel.
 								    For non-connected (error) state, falls back to a
@@ -948,6 +950,33 @@ function CopyButton({
 				<IcCopy width={16} height={16} />
 			)}
 		</button>
+	)
+}
+
+// Per-user setting that controls how the phone reconciles with the
+// server on connect. Lives in the Server card because it's a sync-
+// with-server preference (the only meaningful place to look for it).
+//
+//   ON  (default): server-only notes get fetched silently, with a
+//                  brief 'Syncing…' overlay covering the fetch.
+//   OFF          : the SyncDiscardFlow modal pops up and the user
+//                  picks per-note between fetch and discard.
+function AutoSyncToggle() {
+	const [on, setOn] = useState(getAutoSync())
+	const onChange = (next: boolean) => {
+		setOn(next)
+		setAutoSync(next)
+	}
+	return (
+		<div className="mt-3 flex items-center justify-between gap-3">
+			<div className="min-w-0">
+				<div className="text-[14px] tracking-[-0.13px] text-text">Auto-sync</div>
+				<div className="text-[12px] text-text-dim">
+					Pull server-only notes silently on connect.
+				</div>
+			</div>
+			<Toggle checked={on} onChange={onChange} />
+		</div>
 	)
 }
 
@@ -1607,6 +1636,26 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 		void runReconcile()
 	}, [])
 
+	// Quick diagnostic — peek the last non-empty line of either log
+	// from the server and dump it into the developer console panel.
+	// Output goes through the patched console so it lands in the same
+	// log view (alongside the local console output) and respects
+	// Clear. Useful for debugging "did the update apply?" / "is the
+	// server alive?" without SSHing in.
+	const onPeekLog = useCallback(async (kind: 'server' | 'updater') => {
+		console.info(`[developer] peek ${kind}.log`)
+		const result = await peekServerLog(kind)
+		if (!result) {
+			console.warn(`[${kind}-log] no server connected or request failed`)
+			return
+		}
+		if (!result.line) {
+			console.info(`[${kind}-log] (no log yet)`)
+			return
+		}
+		console.info(`[${kind}-log] ${result.line}`)
+	}, [])
+
 	return (
 		<Card>
 			<button
@@ -1624,6 +1673,30 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 					</span>
 				</div>
 				<div className="flex items-center gap-1">
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation()
+							void onPeekLog('server')
+						}}
+						aria-label="Peek server log"
+						title="Peek server log"
+						className="px-2 h-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim text-[11px] font-mono"
+					>
+						srv
+					</button>
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation()
+							void onPeekLog('updater')
+						}}
+						aria-label="Peek updater log"
+						title="Peek updater log"
+						className="px-2 h-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim text-[11px] font-mono"
+					>
+						upd
+					</button>
 					<button
 						type="button"
 						onClick={(e) => {

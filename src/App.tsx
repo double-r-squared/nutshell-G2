@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppShell, SegmentedControl } from 'even-toolkit/web'
 import {
 	IcMenuGear,
@@ -24,6 +24,7 @@ import { flushPersistence } from './persistence'
 import {
 	deleteNoteRemote,
 	fetchNoteRemote,
+	getAutoSync,
 	reconcileWithServer,
 } from './client/notes-sync'
 import { getActiveServer } from './client/doc-session'
@@ -57,6 +58,7 @@ export function App({ bridgeReady }: AppProps) {
 	const [tab, setTabState] = useState<TabKey>(() => readTab())
 	const [view, setView] = useState<ViewKey>('notes')
 	const [syncPrompt, setSyncPrompt] = useState<ServerOnlyItem[] | null>(null)
+	const [syncing, setSyncing] = useState(false)
 
 	const setTab = useCallback((next: TabKey) => {
 		setTabState(next)
@@ -76,11 +78,24 @@ export function App({ bridgeReady }: AppProps) {
 	}, [navRequest, tab, view, setTab])
 
 	useEffect(() => {
-		;(window as Window & { __nutshellShowSync?: (items: ServerOnlyItem[]) => void }).__nutshellShowSync =
-			(items) => setSyncPrompt(items)
+		const w = window as Window & {
+			__nutshellShowSync?: (items: ServerOnlyItem[]) => void
+			__nutshellAutoSync?: (items: ServerOnlyItem[]) => void
+		}
+		w.__nutshellShowSync = (items) => setSyncPrompt(items)
+		w.__nutshellAutoSync = (items) => {
+			void (async () => {
+				setSyncing(true)
+				try {
+					await onSyncRef.current?.(items)
+				} finally {
+					setSyncing(false)
+				}
+			})()
+		}
 		return () => {
-			delete (window as Window & { __nutshellShowSync?: (items: ServerOnlyItem[]) => void })
-				.__nutshellShowSync
+			delete w.__nutshellShowSync
+			delete w.__nutshellAutoSync
 		}
 	}, [])
 
@@ -101,6 +116,11 @@ export function App({ bridgeReady }: AppProps) {
 		},
 		[glassesApp, store],
 	)
+	// Stash onSync in a ref so the window-bound auto-sync handler can
+	// reach the latest closure without re-binding the listener every
+	// render (which would race the call from main.tsx).
+	const onSyncRef = useRef(onSync)
+	useEffect(() => { onSyncRef.current = onSync }, [onSync])
 
 	const onDiscard = useCallback(async (items: ServerOnlyItem[]) => {
 		for (const s of items) {
@@ -166,7 +186,22 @@ export function App({ bridgeReady }: AppProps) {
 			/>
 			<ServerUpdatingOverlay />
 			<LoadingPopup />
+			{syncing && <SyncingOverlay />}
 		</>
+	)
+}
+
+// Centered spinner + caption while auto-sync fetches server-only
+// notes. Shown only when the auto-sync setting is on; with auto-sync
+// off the SyncDiscardFlow modal handles user-driven sync instead.
+function SyncingOverlay() {
+	return (
+		<div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/85 backdrop-blur-sm">
+			<div className="flex flex-col items-center gap-3 px-8 py-6 rounded-[12px] bg-surface border border-border">
+				<div className="size-10 rounded-full border-2 border-text-muted border-t-accent animate-spin" />
+				<span className="text-[14px] tracking-[-0.13px] text-text">Syncing…</span>
+			</div>
+		</div>
 	)
 }
 
@@ -198,6 +233,12 @@ export function showSyncPrompt(items: ServerOnlyItem[]): void {
 	if (fn) fn(items)
 }
 
+function runAutoSync(items: ServerOnlyItem[]): void {
+	const fn = (window as Window & { __nutshellAutoSync?: (items: ServerOnlyItem[]) => void })
+		.__nutshellAutoSync
+	if (fn) fn(items)
+}
+
 export async function runReconcile(): Promise<void> {
 	if (!getActiveServer()) return
 	const localItems = loadItems()
@@ -207,5 +248,13 @@ export async function runReconcile(): Promise<void> {
 		`[reconcile] uploaded=${result.uploaded} failed=${result.failed} server-only=${result.serverOnly.length}`,
 	)
 	if (result.serverOnly.length === 0) return
-	showSyncPrompt(result.serverOnly.map((s) => ({ id: s.id, title: s.title })))
+	const items = result.serverOnly.map((s) => ({ id: s.id, title: s.title }))
+	if (getAutoSync()) {
+		// Silent auto-sync: SyncingOverlay shows for the duration of the
+		// fetch, no user prompt, no per-note discard option.
+		runAutoSync(items)
+	} else {
+		// Manual: prompt the user with the SyncDiscardFlow modal.
+		showSyncPrompt(items)
+	}
 }

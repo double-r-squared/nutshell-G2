@@ -257,7 +257,7 @@ export function NotesView() {
 								disabled={busy}
 								className="flex-1 h-9"
 							>
-								Upload as Markdown
+								Upload
 							</Button>
 						)}
 					</div>
