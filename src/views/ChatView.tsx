@@ -599,16 +599,16 @@ function ChatDetailPane({
 				</span>
 			</div>
 
-			<div className="px-4 py-3 text-[13px] text-text-dim border-b border-border">
-				The chat is rendered on the glasses. The phone is the typing
-				surface — what you type echoes onto the glasses input region in
-				real time. Tap the input region on the glasses to send.
-			</div>
-
 			<KnobsRow glassesApp={glassesApp} session={session} />
 
+			<ChatHistoryView
+				session={session}
+				selectedIdx={selectedIdx}
+				onSelect={setSelectedIdx}
+				pending={pending}
+			/>
 
-			<div className="flex-1 min-h-0 p-3">
+			<div className="shrink-0 p-3">
 				<textarea
 					value={draftText}
 					onChange={(e) => {
@@ -624,7 +624,8 @@ function ChatDetailPane({
 					}}
 					maxLength={charLimit}
 					placeholder="Type your message…"
-					className="w-full h-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
+					rows={3}
+					className="w-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
 				/>
 			</div>
 
@@ -651,6 +652,126 @@ function ChatDetailPane({
 					</span>
 					<span>Enter to send</span>
 				</div>
+			</div>
+		</div>
+	)
+}
+
+// Scrollable chat history. One block per committed turn; the
+// currently-selected turn (whatever the glasses are showing on
+// chat-prompt) gets a left-border highlight. Tapping a turn
+// updates selectedIdx → glasses follow via the existing
+// setChatTopics path. Pending streaming turn (if any) renders
+// inline at the bottom with a 'thinking…' label and the partial
+// reply growing in real time.
+//
+// Selection sync from glasses: when the user scrolls topics on
+// chat-list, chatTopicChangeHandler updates selectedIdx here, and
+// the corresponding turn ref scrolls into view (smooth, centered).
+// Auto-scroll-to-bottom while pending so new tokens stay visible.
+function ChatHistoryView({
+	session,
+	selectedIdx,
+	onSelect,
+	pending,
+}: {
+	session: Session
+	selectedIdx: number
+	onSelect: (idx: number) => void
+	pending: { turnId: string; prompt: string; reply: string } | null
+}) {
+	const containerRef = useRef<HTMLDivElement | null>(null)
+	const turnRefs = useRef<(HTMLButtonElement | null)[]>([])
+	const pendingRef = useRef<HTMLDivElement | null>(null)
+
+	// Scroll the selected turn into view whenever selectedIdx changes
+	// (driven from either phone tap or glasses scroll). Skip while
+	// pending — the auto-scroll-to-bottom effect below handles that
+	// case so live tokens stay in frame.
+	useEffect(() => {
+		if (pending) return
+		const el = turnRefs.current[selectedIdx]
+		if (el) {
+			el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+		}
+	}, [selectedIdx, pending])
+
+	// Stick to the bottom of the scrollable area while pending is
+	// growing — same reason terminals do it. Uses scrollTop instead
+	// of scrollIntoView so we don't fight a manual scroll: the user
+	// can scroll up and we won't yank them back, but if they're at
+	// the bottom we keep them there.
+	useEffect(() => {
+		if (!pending) return
+		const c = containerRef.current
+		if (!c) return
+		const atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 80
+		if (atBottom) {
+			c.scrollTop = c.scrollHeight
+		}
+	}, [pending])
+
+	if (session.turns.length === 0 && !pending) {
+		return (
+			<div
+				ref={containerRef}
+				className="flex-1 min-h-0 overflow-y-auto px-4 py-3 text-[13px] text-text-dim"
+			>
+				<p className="opacity-70">
+					No prompts yet. Type below; the chat renders on both the
+					glasses and here as you go.
+				</p>
+			</div>
+		)
+	}
+
+	return (
+		<div
+			ref={containerRef}
+			className="flex-1 min-h-0 overflow-y-auto px-4 py-3 text-[13px] text-text"
+		>
+			<div className="flex flex-col gap-3">
+				{session.turns.map((turn, idx) => {
+					const active = idx === selectedIdx && !pending
+					return (
+						<button
+							key={turn.id}
+							ref={(el) => { turnRefs.current[idx] = el }}
+							type="button"
+							onClick={() => onSelect(idx)}
+							className={`text-left rounded-[6px] px-3 py-2 transition-colors ${
+								active
+									? 'bg-surface-light border-l-2 border-accent'
+									: 'border-l-2 border-transparent hover:bg-surface-light'
+							}`}
+						>
+							<div className="text-text whitespace-pre-wrap break-words">
+								<span className="text-text-dim">&gt; </span>
+								{sanitize(turn.prompt)}
+							</div>
+							{turn.reply ? (
+								<div className="mt-2 text-text whitespace-pre-wrap break-words">
+									{sanitize(turn.reply)}
+								</div>
+							) : null}
+						</button>
+					)
+				})}
+				{pending ? (
+					<div
+						ref={pendingRef}
+						className="rounded-[6px] px-3 py-2 border-l-2 border-positive bg-surface-light"
+					>
+						<div className="text-text whitespace-pre-wrap break-words">
+							<span className="text-text-dim">&gt; </span>
+							{sanitize(pending.prompt)}
+						</div>
+						<div className="mt-2 text-text whitespace-pre-wrap break-words">
+							{sanitize(pending.reply)}
+							<span className="ml-1 inline-block size-1.5 rounded-full bg-positive align-middle animate-pulse-dot" />
+						</div>
+					</div>
+				) : null}
 			</div>
 		</div>
 	)
