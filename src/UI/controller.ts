@@ -600,6 +600,10 @@ export class GlassesApp {
 		const streamText = truncBytes(this.state.chatStreamText ?? '', STARTUP_TEXT_BYTES)
 		const inputText = this.state.chatDisplayedInput ?? ''
 		const counterText = formatChatCounter(inputText)
+		// Show the cursor on the very first render too so the user
+		// always knows where they are; the tick takes over from here.
+		this.cursorVisible = true
+		const inputContent = inputText + '|'
 		const stream = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -626,7 +630,7 @@ export class GlassesApp {
 			containerID: CHAT_INPUT_ID,
 			containerName: 'chat-input',
 			isEventCapture: 1,
-			content: inputText || ' ',
+			content: inputContent,
 		})
 		// 0/999 counter — top-right corner. Always rendered so we can
 		// `textContainerUpgrade` it without rebuilds; visibility is
@@ -657,6 +661,7 @@ export class GlassesApp {
 			if (!ok) return false
 			this.state.screen = 'chat-prompt'
 			this.activeContainerName = 'chat-input'
+			this.startCursorTick()
 			return true
 		} finally {
 			this.rendering = false
@@ -964,6 +969,13 @@ export class GlassesApp {
 	// prompt) — visibility is encoded in the rendered text (empty
 	// string when ≤1 char), so this single upgrade covers both
 	// "show new count" and "hide counter".
+	//
+	// Renders a blinking '|' cursor at the end of the input so the user
+	// can see where the next character will land — proportional font
+	// makes "where am I in the line" otherwise tricky to spot. Each
+	// keystroke resets the cursor to visible (so it doesn't blink in
+	// the middle of typing); the cursor tick interval below toggles
+	// it while idle.
 	async updateChatInput(text: string): Promise<void> {
 		if (this.state.screen !== 'chat-prompt') {
 			// Still keep state in sync so returning to chat-prompt shows
@@ -972,7 +984,41 @@ export class GlassesApp {
 			return
 		}
 		this.state.chatDisplayedInput = text
-		const content = text || ' '
+		this.cursorVisible = true
+		this.startCursorTick()
+		await this.pushChatInputAndCounter()
+	}
+
+	// Cursor blink: toggles cursorVisible every 500 ms while on
+	// chat-prompt. Self-terminates when the user navigates away.
+	private cursorTickHandle: ReturnType<typeof setInterval> | null = null
+	private cursorVisible = true
+	private startCursorTick(): void {
+		if (this.cursorTickHandle != null) return
+		this.cursorTickHandle = setInterval(() => {
+			if (this.state.screen !== 'chat-prompt') {
+				this.stopCursorTick()
+				return
+			}
+			this.cursorVisible = !this.cursorVisible
+			void this.pushChatInputAndCounter()
+		}, 500)
+	}
+	private stopCursorTick(): void {
+		if (this.cursorTickHandle != null) {
+			clearInterval(this.cursorTickHandle)
+			this.cursorTickHandle = null
+		}
+	}
+
+	// Compose + push the input + counter content. Used by both
+	// updateChatInput (typing) and the cursor tick (idle blink).
+	// Cursor uses a non-breaking space when off so the line height
+	// stays consistent — bare ' ' is fine on the proportional font.
+	private async pushChatInputAndCounter(): Promise<void> {
+		const text = this.state.chatDisplayedInput ?? ''
+		const cursor = this.cursorVisible ? '|' : ' '
+		const content = text + cursor
 		const counter = formatChatCounter(text) || ' '
 		try {
 			await Promise.all([
