@@ -35,6 +35,33 @@ import { float32ToPcm16 } from 'even-toolkit/stt'
 import { decryptFrame, encryptedFrame } from './crypto'
 import { getActiveServer } from './doc-session'
 
+// ── Server feature probe ────────────────────────────────────────────────────
+//
+// Phone-side mirror of /health.features.transcribe. Used by the
+// Voice-to-text Settings card to surface a clear "server is / isn't
+// configured for STT" status without needing the user to tail server
+// logs. Re-fetched whenever the card opens; result not cached.
+
+export interface TranscribeStatus {
+	connected: boolean
+	available: boolean
+}
+
+export async function getTranscribeStatus(): Promise<TranscribeStatus> {
+	const server = getActiveServer()
+	if (!server) return { connected: false, available: false }
+	const base = server.url.replace(/\/$/, '')
+	try {
+		const res = await fetch(`${base}/health`, { method: 'GET' })
+		if (!res.ok) return { connected: true, available: false }
+		const body = await res.json()
+		const available = !!(body && body.features && body.features.transcribe)
+		return { connected: true, available }
+	} catch {
+		return { connected: false, available: false }
+	}
+}
+
 export type TranscribeState = 'idle' | 'connecting' | 'listening' | 'paused' | 'error'
 
 export interface TranscribeError {

@@ -66,6 +66,26 @@ import {
 	type ClaudeCodeStatus,
 } from '../client/claude-code'
 import {
+	getTranscribeStatus,
+	type TranscribeStatus,
+} from '../client/transcribe'
+import {
+	WHISPER_MODELS,
+	VAD_SILENCE_MAX_MS,
+	VAD_SILENCE_MIN_MS,
+	getAutoSendOnPause,
+	getCloudFallbackEnabled,
+	getTranscribeProvider,
+	getVadSilenceMs,
+	getWhisperModel,
+	setAutoSendOnPause,
+	setCloudFallbackEnabled,
+	setTranscribeProvider,
+	setVadSilenceMs,
+	setWhisperModel,
+	type TranscribeProvider,
+} from '../client/transcribe-settings'
+import {
 	addDocServer,
 	clearDocServer,
 	getDocServer,
@@ -1380,6 +1400,266 @@ function ModelRow({
 	)
 }
 
+// ── Voice-to-text ─────────────────────────────────────────────────────────────
+//
+// Settings card for the server-hosted faster-whisper STT. Mirrors the
+// ClaudeCodeCard shape — collapsible header with status dot, status row
+// at the top of the body, then the user's preferences. Per the
+// max-control rule, we expose every plausible knob (provider preference,
+// cloud fallback, model size, VAD silence threshold, auto-send-on-pause)
+// rather than picking unilaterally — defaults pick the safest path
+// (server-only, manual send, base model) and users dial in from there.
+
+function VoiceToTextCard() {
+	const [expanded, setExpanded] = useState(false)
+	const [status, setStatus] = useState<TranscribeStatus | 'loading'>('loading')
+
+	const [provider, setProviderState] = useState<TranscribeProvider>(() => getTranscribeProvider())
+	const [cloudFallback, setCloudFallbackState] = useState<boolean>(() => getCloudFallbackEnabled())
+	const [model, setModelState] = useState<string | undefined>(() => getWhisperModel())
+	const [vadSilence, setVadSilenceState] = useState<number>(() => getVadSilenceMs())
+	const [autoSend, setAutoSendState] = useState<boolean>(() => getAutoSendOnPause())
+
+	useEffect(() => {
+		if (!expanded) return
+		let cancelled = false
+		setStatus('loading')
+		void (async () => {
+			const s = await getTranscribeStatus()
+			if (!cancelled) setStatus(s)
+		})()
+		return () => { cancelled = true }
+	}, [expanded])
+
+	const onPickProvider = (v: TranscribeProvider) => {
+		setProviderState(v)
+		setTranscribeProvider(v)
+	}
+	const onToggleCloudFallback = () => {
+		const next = !cloudFallback
+		setCloudFallbackState(next)
+		setCloudFallbackEnabled(next)
+	}
+	const onPickModel = (id: string | undefined) => {
+		setModelState(id)
+		setWhisperModel(id)
+	}
+	const onVadChange = (v: number) => {
+		setVadSilenceState(v)
+		setVadSilenceMs(v)
+	}
+	const onToggleAutoSend = () => {
+		const next = !autoSend
+		setAutoSendState(next)
+		setAutoSendOnPause(next)
+	}
+
+	const usable = status !== 'loading' && status.connected && status.available
+
+	return (
+		<Card>
+			<button
+				type="button"
+				onClick={() => setExpanded(!expanded)}
+				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
+				aria-expanded={expanded}
+			>
+				<div className="flex items-center gap-2">
+					<CardTitle title="Voice-to-text" />
+					{status !== 'loading' && (
+						<StatusDot connected={!!usable} />
+					)}
+				</div>
+				<CollapseChevron open={expanded} />
+			</button>
+			{expanded && (
+				<div className="flex flex-col gap-3 pt-2">
+					<div className="text-[12px] text-text-dim">
+						{status === 'loading' ? (
+							<span>Checking server…</span>
+						) : !status.connected ? (
+							<span className="text-negative">No server connected.</span>
+						) : !status.available ? (
+							<span className="text-negative">
+								Server doesn't have transcribe configured. Run{' '}
+								<span className="font-mono">bash scripts/install-updater.sh --reinstall --with-stt</span>{' '}
+								on the server.
+							</span>
+						) : (
+							<span className="text-positive">Server ready · faster-whisper available</span>
+						)}
+					</div>
+
+					<Divider />
+
+					<div className="flex flex-col gap-2">
+						<div className="text-[12px] text-text-dim">Provider preference</div>
+						<div className="flex flex-col gap-1.5">
+							<ProviderRow
+								id="auto"
+								label="Auto"
+								hint="Server first, cloud fallback if enabled"
+								selected={provider === 'auto'}
+								onSelect={() => onPickProvider('auto')}
+							/>
+							<ProviderRow
+								id="server"
+								label="Server only"
+								hint="Local faster-whisper. Fail if server is down."
+								selected={provider === 'server'}
+								onSelect={() => onPickProvider('server')}
+							/>
+							<ProviderRow
+								id="cloud"
+								label="Cloud only"
+								hint="OpenRouter Whisper. Always available, per-minute cost."
+								selected={provider === 'cloud'}
+								onSelect={() => onPickProvider('cloud')}
+							/>
+						</div>
+					</div>
+
+					{provider === 'auto' && (
+						<>
+							<Divider />
+							<ToggleRow
+								label="Allow cloud fallback"
+								hint="Use OpenRouter Whisper when the server is unreachable"
+								checked={cloudFallback}
+								onToggle={onToggleCloudFallback}
+							/>
+						</>
+					)}
+
+					{provider !== 'cloud' && (
+						<>
+							<Divider />
+							<div className="flex flex-col gap-2">
+								<div className="text-[12px] text-text-dim">
+									Whisper model — server downloads on first use
+								</div>
+								<div className="flex flex-col gap-1.5">
+									<ProviderRow
+										id={undefined}
+										label="Base (default)"
+										hint="~140MB · realtime · good for dictation"
+										selected={!model}
+										onSelect={() => onPickModel(undefined)}
+									/>
+									{WHISPER_MODELS.filter((m) => m.id !== 'base').map((m) => (
+										<ProviderRow
+											key={m.id}
+											id={m.id}
+											label={m.label}
+											hint={m.hint}
+											selected={model === m.id}
+											onSelect={() => onPickModel(m.id)}
+										/>
+									))}
+								</div>
+								<div className="text-[11px] text-text-muted italic">
+									Note: model switches require a server restart in v1 — the daemon
+									honors the first session's choice for its lifetime.
+								</div>
+							</div>
+						</>
+					)}
+
+					<Divider />
+
+					<div className="flex flex-col gap-2">
+						<div className="flex items-center justify-between gap-2">
+							<div className="text-[12px] text-text-dim">VAD silence threshold</div>
+							<div className="text-[11px] text-text-dim tabular-nums">
+								{vadSilence === 0 ? 'off' : `${(vadSilence / 1000).toFixed(1)}s`}
+							</div>
+						</div>
+						<Slider
+							value={vadSilence}
+							onChange={onVadChange}
+							min={VAD_SILENCE_MIN_MS}
+							max={VAD_SILENCE_MAX_MS}
+							step={100}
+						/>
+						<div className="text-[11px] text-text-muted">
+							Auto-pause after this much silence. 0 disables; manual single-tap pause always works.
+						</div>
+					</div>
+
+					<Divider />
+
+					<ToggleRow
+						label="Auto-send on pause"
+						hint="When VAD pauses, commit the prompt instead of waiting for confirm"
+						checked={autoSend}
+						onToggle={onToggleAutoSend}
+					/>
+				</div>
+			)}
+		</Card>
+	)
+}
+
+function ProviderRow({
+	id: _id,
+	label,
+	hint,
+	selected,
+	onSelect,
+}: {
+	id: string | undefined
+	label: string
+	hint: string
+	selected: boolean
+	onSelect: () => void
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onSelect}
+			className={`flex items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors ${
+				selected
+					? 'bg-surface-light border border-accent'
+					: 'border border-transparent hover:bg-surface-light'
+			}`}
+		>
+			<div className="min-w-0">
+				<div className="text-[13px] text-text">{label}</div>
+				<div className="text-[11px] text-text-dim">{hint}</div>
+			</div>
+			{selected && (
+				<IcStatusCheckmark width={14} height={14} className="text-accent shrink-0" />
+			)}
+		</button>
+	)
+}
+
+function ToggleRow({
+	label,
+	hint,
+	checked,
+	onToggle,
+}: {
+	label: string
+	hint: string
+	checked: boolean
+	onToggle: () => void
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onToggle}
+			className="flex items-center justify-between gap-3 rounded-[6px] px-1 py-1 text-left hover:bg-surface-light transition-colors"
+		>
+			<div className="min-w-0">
+				<div className="text-[13px] text-text">{label}</div>
+				<div className="text-[11px] text-text-dim">{hint}</div>
+			</div>
+			<Toggle checked={checked} onChange={onToggle} />
+		</button>
+	)
+}
+
 // ── Glasses layout ────────────────────────────────────────────────────────────
 
 const LAYOUT_REPUSH_DELAY_MS = 300
@@ -1900,6 +2180,7 @@ export function SettingsView({ bridgeReady }: { bridgeReady: boolean }) {
 			<NutshellServerCard />
 			<OpenRouterCard />
 			<ClaudeCodeCard />
+			<VoiceToTextCard />
 			<LayoutCard />
 			<HeadGesturesCard />
 			<DeveloperCard bridgeReady={bridgeReady} />
