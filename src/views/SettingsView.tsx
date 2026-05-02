@@ -1302,13 +1302,13 @@ function ClaudeCodeCard() {
 				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
 				aria-expanded={expanded}
 			>
-				<CardTitle title="Claude Code" />
-				<div className="flex items-center gap-2 shrink-0">
+				<div className="flex items-center gap-2">
 					{status && status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
-					<CollapseChevron open={expanded} />
+					<CardTitle title="Claude Code" />
 				</div>
+				<CollapseChevron open={expanded} />
 			</button>
 			{expanded && (
 				<div className="flex flex-col gap-3 pt-2">
@@ -1465,13 +1465,13 @@ function VoiceToTextCard() {
 				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
 				aria-expanded={expanded}
 			>
-				<CardTitle title="Voice-to-text" />
-				<div className="flex items-center gap-2 shrink-0">
+				<div className="flex items-center gap-2">
 					{status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
-					<CollapseChevron open={expanded} />
+					<CardTitle title="Voice-to-text" />
 				</div>
+				<CollapseChevron open={expanded} />
 			</button>
 			{expanded && (
 				<div className="flex flex-col gap-3 pt-2">

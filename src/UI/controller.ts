@@ -451,18 +451,22 @@ export class GlassesApp {
 			isEventCapture: 0,
 			content: status,
 		})
-		// One list, two items. Static labels — the `> ` marker
-		// experiment desync'd with listLabelsForScreen() (which has to
-		// stay in sync for normalizeListIndex's label-match path), so
-		// the SDK's idx normalization fell through to a wrong path
-		// half the time. Standard mode-menu pattern instead: SDK draws
-		// the selection border via isItemSelectBorderEn, idx from the
-		// listEvent drives navigation.
-		const labels = ['  chat', '  notes']
+		// Drop the SDK's selection border; the `> ` marker on the active
+		// row signals selection instead. Earlier we tried marker-based
+		// labels and hit a label-mismatch bug — listLabelsForScreen
+		// returned the static '  chat' / '  notes' shape while pushMenu
+		// rendered the marker shape, breaking normalizeListIndex's
+		// label-match path. Now BOTH places build labels from the same
+		// menuTarget so they stay in sync. Selected row prefix is `> `,
+		// unselected is two leading spaces (preserves alignment).
+		// List shrinks to ~200px wide and centers under the time so the
+		// menu reads as a compact column instead of a full-width list.
+		const labels = listLabelsForMenu(this.state.menuTarget)
+		const MENU_W = 240
 		const menu = new ListContainerProperty({
-			xPosition: 0,
+			xPosition: Math.floor((W - MENU_W) / 2),
 			yPosition: 40,
-			width: W,
+			width: MENU_W,
 			height: H - 40,
 			borderWidth: 0,
 			borderColor: 5,
@@ -473,8 +477,8 @@ export class GlassesApp {
 			isEventCapture: 1,
 			itemContainer: new ListItemContainerProperty({
 				itemCount: labels.length,
-				itemWidth: W - 8,
-				isItemSelectBorderEn: 1,
+				itemWidth: MENU_W - 8,
+				isItemSelectBorderEn: 0,
 				itemName: labels,
 			}),
 		})
@@ -2557,7 +2561,7 @@ export class GlassesApp {
 	}
 
 	private listLabelsForScreen() {
-		if (this.state.uiHidden) return ['  chat', '  notes']
+		if (this.state.uiHidden) return listLabelsForMenu(this.state.menuTarget)
 		if (this.state.screen === 'overview') {
 			const item = this.currentItem()
 			return item ? overviewSectionLabels(item) : []
@@ -3366,6 +3370,18 @@ function formatChatCounter(input: string): string {
 	const len = input.length
 	if (len <= 1) return ''
 	return `${len}/${STARTUP_TEXT_BYTES}`
+}
+
+// Shared label generator for the menu screen. Both pushMenu (the
+// renderer) and listLabelsForScreen (the gesture-event normalizer)
+// call this so the marker prefix stays in sync — mismatch breaks
+// normalizeListIndex's label-match path.
+function listLabelsForMenu(target: 'chat' | 'notes' | undefined): string[] {
+	const t = target ?? 'chat'
+	return [
+		t === 'chat' ? '> chat' : '  chat',
+		t === 'notes' ? '> notes' : '  notes',
+	]
 }
 
 function formatMenuTime(_batteryLevel: number | undefined): string {

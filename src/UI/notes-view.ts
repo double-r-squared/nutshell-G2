@@ -43,7 +43,7 @@ export function notesTitle(): TextContainerProperty {
 		containerID: NOTES_TITLE_ID,
 		containerName: 'title',
 		isEventCapture: 0,
-		content: 'nutshell',
+		content: 'notes',
 	})
 }
 
