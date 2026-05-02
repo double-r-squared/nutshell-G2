@@ -103,7 +103,12 @@
 	--color-text: #f0ebe3;
 	--color-text-dim: #8a7f72;
 	--color-text-muted: #5c5347;
-	--color-text-highlight: #ffffff;
+	/* Inverse of --color-accent so highlight-variant buttons get
+	   readable contrast (mirrors the @media (prefers-color-scheme:
+	   dark) block above). Was #ffffff, which matched the accent and
+	   rendered button labels invisible when the user explicitly
+	   picked Dark via the toggle. */
+	--color-text-highlight: #0c0a07;
 
 	--color-bg: #0c0a07;
 	--color-surface: #161310;
