@@ -228,6 +228,22 @@ Conventions below).
 │   │   │                          #   and call sendCCPrompt directly because
 │   │   │                          #   tool-events don't fit the token-only
 │   │   │                          #   callback shape.
+│   │   ├── transcribe.ts          # useNutshellSTT() React hook — owns the WS
+│   │   │                          #   lifecycle for /transcribe/stream and
+│   │   │                          #   pipes audio from the toolkit's
+│   │   │                          #   GlassBridgeSource (G2 mic) through to
+│   │   │                          #   the server. Skips toolkit's STTEngine
+│   │   │                          #   because createProvider() is a closed
+│   │   │                          #   switch. getTranscribeStatus() probes
+│   │   │                          #   /health.features.transcribe.
+│   │   ├── transcribe-settings.ts # Persisted Voice-to-text preferences:
+│   │   │                          #   provider (auto/server/cloud), cloud
+│   │   │                          #   fallback toggle, Whisper model, VAD
+│   │   │                          #   silence threshold, auto-send-on-pause.
+│   │   ├── model-colors.ts        # provider → brand-color map. Drives the
+│   │   │                          #   left-edge stripe + chat-history
+│   │   │                          #   selected-turn flag color (Anthropic
+│   │   │                          #   orange, OpenAI green, Meta blue, etc.)
 │   │   ├── server-llm.ts          # "route LLM through server" toggle + helper
 │   │   └── prompts/               # LLM harnesses (text files)
 │   │
