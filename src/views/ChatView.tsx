@@ -1968,11 +1968,10 @@ function KnobsRow({
 			<button
 				type="button"
 				onClick={() => setCollapsed(!collapsed)}
-				className="w-full flex items-center justify-between gap-3 px-4 py-2 hover:bg-surface-light transition-colors"
+				className="w-full flex items-center justify-center gap-3 px-4 py-2 hover:bg-surface-light transition-colors"
 				aria-expanded={!collapsed}
 				aria-label="Toggle layout knobs"
 			>
-				<span className="text-[12px] tracking-[-0.12px]">Layout</span>
 				{collapsed ? (
 					<IcGuideChevronDrillDown
 						width={18}

@@ -1995,7 +1995,7 @@ function HeadGesturesCard() {
 					<div className="flex flex-col gap-1">
 						<ListItem
 							leading={
-								<IcFeatHeadupAngle width={20} height={20} className="text-text-dim" />
+								<IcFeatHeadupAngle width={20} height={20} className="text-text-dim dark-invert" />
 							}
 							title="Look up to Ask"
 							trailing={<Toggle checked={up} onChange={onUpChange} />}
@@ -2005,7 +2005,7 @@ function HeadGesturesCard() {
 								<IcFeatHeadupAngle
 									width={20}
 									height={20}
-									className="text-text-dim"
+									className="text-text-dim dark-invert"
 									style={{ transform: 'scaleY(-1)' }}
 								/>
 							}

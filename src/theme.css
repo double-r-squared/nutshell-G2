@@ -184,3 +184,17 @@ body {
 .animate-pulse-once-negative {
 	animation: nutshell-pulse-negative 1.4s ease-out 1;
 }
+
+/* Some toolkit icons hardcode fill="#232323" rather than currentColor,
+   so the className-driven theme color doesn't reach them. Add this
+   class alongside the existing className and the icon flips to ~white
+   in dark mode via CSS filter. Targets the same selectors our theme
+   already uses so explicit Dark and System+dark-OS both apply. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) .dark-invert {
+		filter: invert(1);
+	}
+}
+:root[data-theme='dark'] .dark-invert {
+	filter: invert(1);
+}
