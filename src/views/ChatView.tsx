@@ -1482,9 +1482,15 @@ function ChatHistoryView({
 	// (Anthropic orange for Claude Code, OpenAI green for GPT, etc.).
 	// resolveSessionDisplayModel + providerFor are the same lookup the
 	// SessionsListPane card uses, so the colors line up across surfaces.
+	// CC sessions without a picked model still get the orange flag —
+	// the route is fixed even if the underlying model isn't, mirroring
+	// the same fallback we shipped for SortableSessionCard's stripe in
+	// 0.33.1. Without this, opening a fresh CC session showed no flag
+	// on the selected turn.
 	const sessionModel = resolveSessionDisplayModel(session)
-	const sessionProvider = providerFor(sessionModel)
-	const flagColor = sessionModel ? sessionProvider.color : undefined
+	const isCC = session.provider === 'claude-code'
+	const sessionProvider = providerFor(sessionModel || (isCC ? 'claude' : undefined))
+	const flagColor = sessionModel || isCC ? sessionProvider.color : undefined
 	return (
 		<div
 			ref={containerRef}
