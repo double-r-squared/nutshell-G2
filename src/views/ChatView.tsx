@@ -570,11 +570,18 @@ function ChatDetailPane({
 		return () => glassesApp.stopChatHero()
 	}, [glassesApp, pending, session])
 
-	// Forward each new echo onto the glasses input region.
+	// Glasses input region tracks the local draft directly — NOT the
+	// server's echoed `displayed` value. The previous wiring made
+	// every keystroke wait a WS round-trip before reaching the
+	// glasses (type → debounce 16 ms → encrypt → server → decrypt
+	// → echo back → setDisplayed → updateChatInput → BLE). Over a
+	// laggy link that's 100–500 ms of dead air per character. Phone
+	// is the source of truth for what the user just typed; the
+	// server-side echo is only used for the status row's "echo: …"
+	// readout (a connectivity check), not for driving the glasses.
 	useEffect(() => {
-		if (!connected) return
-		void glassesApp.updateChatInput(displayed)
-	}, [connected, displayed, glassesApp])
+		void glassesApp.updateChatInput(draftText)
+	}, [draftText, glassesApp])
 
 	if (!session) {
 		return (
