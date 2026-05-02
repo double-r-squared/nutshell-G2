@@ -999,7 +999,7 @@ export class GlassesApp {
 		this.state.chatDisplayedInput = text
 		this.cursorVisible = true
 		this.startCursorTick()
-		await this.pushChatInputAndCounter()
+		this.requestInputPush()
 	}
 
 	// Cursor blink: toggles cursorVisible every 500 ms while on
@@ -1014,7 +1014,7 @@ export class GlassesApp {
 				return
 			}
 			this.cursorVisible = !this.cursorVisible
-			void this.pushChatInputAndCounter()
+			this.requestInputPush()
 		}, 500)
 	}
 	private stopCursorTick(): void {
@@ -1022,6 +1022,30 @@ export class GlassesApp {
 			clearInterval(this.cursorTickHandle)
 			this.cursorTickHandle = null
 		}
+	}
+
+	// Coalesce input + counter pushes. Both fast typing and the cursor
+	// tick funnel through here. While one upgrade pair is in flight,
+	// further requests just set a flag — when the current pair lands,
+	// we re-read state and push the LATEST. Bounds the BLE queue depth
+	// at 1 regardless of typing speed, so worst case the user sees
+	// 2 round-trips of lag (current + queued-latest) instead of N.
+	private inputPushRunning = false
+	private inputPushRequested = false
+	private requestInputPush(): void {
+		this.inputPushRequested = true
+		if (this.inputPushRunning) return
+		this.inputPushRunning = true
+		void (async () => {
+			try {
+				while (this.inputPushRequested) {
+					this.inputPushRequested = false
+					await this.pushChatInputAndCounter()
+				}
+			} finally {
+				this.inputPushRunning = false
+			}
+		})()
 	}
 
 	// Compose + push the input + counter content. Used by both
