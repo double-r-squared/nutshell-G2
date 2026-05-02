@@ -589,12 +589,11 @@ function SortableSessionCard({
 	onOpen: () => void
 	onDelete: () => void
 }) {
-	// Drag listeners on the explicit handle, NOT the whole card. With
-	// the listeners on the card AND onClick={onOpen}, dnd-kit's
-	// PointerSensor delay-activation occasionally swallowed the click —
-	// hold-to-drag worked but tap-to-open didn't. Splitting the surfaces
-	// makes both gestures unambiguous: drag from the handle, tap
-	// anywhere else to open.
+	// Whole-card drag — matches the notes pattern. PointerSensor's
+	// delay:250 / tolerance:8 config keeps tap-to-open snappy: a quick
+	// tap fires onOpen, a sustained press starts the drag. The
+	// previous handle-only setup put the trash button right next to
+	// the grab handle which made trash-vs-drag taps risky on touch.
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
 		useSortable({ id: session.id })
 	const lastTurn = session.turns[session.turns.length - 1]
@@ -626,7 +625,9 @@ function SortableSessionCard({
 	return (
 		<Card
 			ref={setNodeRef}
-			className="shadow-md cursor-pointer relative overflow-hidden"
+			{...attributes}
+			{...listeners}
+			className="shadow-md cursor-grab active:cursor-grabbing relative overflow-hidden"
 			style={{
 				transform: CSS.Transform.toString(transform),
 				transition,
@@ -666,56 +667,20 @@ function SortableSessionCard({
 						{summary}
 					</p>
 				</div>
-				<div className="flex items-center gap-1 shrink-0">
-					<button
-						type="button"
-						{...attributes}
-						{...listeners}
-						aria-label="Drag to reorder"
-						title="Drag to reorder"
-						onClick={(e) => e.stopPropagation()}
-						className="size-8 inline-flex items-center justify-center rounded-[6px] text-text-dim hover:text-text hover:bg-surface-light transition-colors cursor-grab active:cursor-grabbing"
-						style={{ touchAction: 'none' }}
-					>
-						<DragHandleIcon />
-					</button>
-					<button
-						type="button"
-						onPointerDown={(e) => e.stopPropagation()}
-						onClick={(e) => {
-							e.stopPropagation()
-							onDelete()
-						}}
-						aria-label="Delete chat"
-						className="size-8 inline-flex items-center justify-center rounded-[6px] text-negative hover:bg-negative-alpha transition-colors"
-					>
-						<IcEditTrash width={18} height={18} />
-					</button>
-				</div>
+				<button
+					type="button"
+					onPointerDown={(e) => e.stopPropagation()}
+					onClick={(e) => {
+						e.stopPropagation()
+						onDelete()
+					}}
+					aria-label="Delete chat"
+					className="size-8 inline-flex items-center justify-center rounded-[6px] text-negative hover:bg-negative-alpha transition-colors shrink-0"
+				>
+					<IcEditTrash width={18} height={18} />
+				</button>
 			</div>
 		</Card>
-	)
-}
-
-// Six-dot grab affordance — same SVG NotesView used to ship before the
-// whole-card-draggable rework. Stroke uses currentColor so the row's
-// hover state recolors the dots cleanly.
-function DragHandleIcon() {
-	return (
-		<svg
-			width="16"
-			height="16"
-			viewBox="0 0 24 24"
-			fill="currentColor"
-			aria-hidden="true"
-		>
-			<circle cx="9" cy="6" r="1.4" />
-			<circle cx="9" cy="12" r="1.4" />
-			<circle cx="9" cy="18" r="1.4" />
-			<circle cx="15" cy="6" r="1.4" />
-			<circle cx="15" cy="12" r="1.4" />
-			<circle cx="15" cy="18" r="1.4" />
-		</svg>
 	)
 }
 
@@ -724,9 +689,15 @@ function DragHandleIcon() {
 export function ChatDetailPane({
 	sessionId,
 	onBack,
+	onNavigate,
 }: {
 	sessionId: string
 	onBack: () => void
+	// Optional: home page passes this so the chat detail's forward-
+	// chevron in the header can step to the next session in the list
+	// without the user bouncing back to home first. Disabled (chevron
+	// dimmed) when there's no next session.
+	onNavigate?: (nextSessionId: string) => void
 }) {
 	const { glassesApp } = useAppCtx()
 	const sessions = useSessions()
@@ -1312,6 +1283,17 @@ export function ChatDetailPane({
 		glassesApp.setChatCounterEnabled(showCounter)
 	}, [glassesApp, showCounter])
 
+	// Adjacent-chat navigation. Forward chevron in the header steps to
+	// the next session in the list — same order useSessions() returns,
+	// matches the home-page Sessions section. Disabled at end-of-list
+	// (no next), and hidden entirely when the parent didn't pass
+	// onNavigate (e.g., a future caller that doesn't want this).
+	const currentIdx = sessions.findIndex((s) => s.id === sessionId)
+	const nextSession =
+		currentIdx >= 0 && currentIdx < sessions.length - 1
+			? sessions[currentIdx + 1]
+			: undefined
+	const canNavigate = !!onNavigate && !!nextSession
 	return (
 		<div className="flex flex-col h-full">
 			<div className="flex items-center gap-2 px-3 py-2 border-b border-border">
@@ -1327,6 +1309,37 @@ export function ChatDetailPane({
 					title={session.title}
 					onCommit={(next) => renameSession(session.id, next)}
 				/>
+				{onNavigate && (
+					<button
+						type="button"
+						onClick={() => {
+							if (nextSession) onNavigate(nextSession.id)
+						}}
+						disabled={!canNavigate}
+						aria-label={
+							nextSession
+								? `Next chat: ${nextSession.title}`
+								: 'No next chat'
+						}
+						title={
+							nextSession
+								? `Next: ${nextSession.title}`
+								: 'No next chat'
+						}
+						className={`size-8 inline-flex items-center justify-center rounded-[6px] transition-colors ${
+							canNavigate
+								? 'hover:bg-surface-light text-text'
+								: 'text-text-muted cursor-not-allowed'
+						}`}
+					>
+						{/* Forward chevron — IcChevronBack rotated 180° */}
+						<IcChevronBack
+							width={18}
+							height={18}
+							className="rotate-180"
+						/>
+					</button>
+				)}
 			</div>
 
 			<KnobsRow glassesApp={glassesApp} session={session} />

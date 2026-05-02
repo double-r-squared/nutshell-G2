@@ -347,6 +347,7 @@ export function NotesView() {
 			<ChatDetailPane
 				sessionId={pane.sessionId}
 				onBack={() => setPane({ kind: 'list' })}
+				onNavigate={(nextId) => setPane({ kind: 'chat-detail', sessionId: nextId })}
 			/>
 		)
 	}
