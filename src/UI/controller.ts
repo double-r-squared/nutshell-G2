@@ -59,6 +59,10 @@ import {
 	CHAT_SESSIONS_ID,
 	CHAT_SESSIONS_TITLE_ID,
 	CHAT_STREAM_ID,
+	CHAT_PERM_TITLE_ID,
+	CHAT_PERM_LIST_ID,
+	CHAT_CHOICE_TITLE_ID,
+	CHAT_CHOICE_LIST_ID,
 	H,
 	TITLE_BAR_H,
 	ITEM_NAME_MAX,
@@ -138,6 +142,13 @@ export type Screen =
 	// between sessions; click enters the selected one (which seeds
 	// chat state and pushes chat-list).
 	| 'chat-sessions'
+	// Hands-free Claude Code permission/choice surfaces. Pushed
+	// automatically when a cc-permission-request / cc-choice-request
+	// arrives; phone overlay renders in parallel so the user can
+	// commit from either surface, whichever picks first wins. Returns
+	// to whatever screen was active before the request fired.
+	| 'chat-permission'
+	| 'chat-choice'
 
 type AskPhase = 'recording' | 'thinking' | 'answer' | 'error'
 
@@ -200,6 +211,23 @@ export interface AppState {
 	// chat-sessions screen — sessions picker on glasses, mirrors the
 	// phone-side list. Index tracks the highlighted row.
 	chatSessionsIndex?: number
+	// Hands-free Claude Code request state. When non-null, the
+	// glasses are on chat-permission / chat-choice with this payload
+	// rendered. previousScreen captures whatever screen was active
+	// when the request arrived so we can restore on commit / cancel.
+	chatPermissionRequest?: {
+		requestId: string
+		toolName: string
+		input: unknown
+	} | null
+	chatPermissionIndex?: number
+	chatChoiceRequest?: {
+		requestId: string
+		question: string
+		options: string[]
+	} | null
+	chatChoiceIndex?: number
+	chatPreviousScreen?: Screen
 	onChange?: () => void
 }
 
@@ -223,6 +251,8 @@ export class GlassesApp {
 		| 'chat-input'
 		| 'chat-stream'
 		| 'chat-sessions'
+		| 'chat-perm'
+		| 'chat-choice'
 		| 'menu'
 		| null = null
 	private audioBuffer: Uint8Array[] = []
@@ -320,6 +350,8 @@ export class GlassesApp {
 		else if (this.state.screen === 'chat-prompt') await this.pushChatPrompt()
 		else if (this.state.screen === 'chat-expanded') await this.pushChatExpanded()
 		else if (this.state.screen === 'chat-sessions') await this.pushChatSessions()
+		else if (this.state.screen === 'chat-permission') await this.pushChatPermission()
+		else if (this.state.screen === 'chat-choice') await this.pushChatChoice()
 		else await this.pushReading()
 		this.notify()
 	}
@@ -876,6 +908,270 @@ export class GlassesApp {
 		}
 	}
 
+	// ── Hands-free CC permission + choice ────────────────────────────────────
+	//
+	// chat-permission and chat-choice are auto-pushed when a CC turn
+	// fires a request that would otherwise block on the phone overlay.
+	// The phone overlay still renders in parallel — whichever surface
+	// the user commits on first wins, the other clears.
+	//
+	// On commit / cancel: returns to whatever screen was active when
+	// the request arrived (state.chatPreviousScreen). The default for
+	// the permission screen is "Allow once" (cursor lands on row 0); for
+	// the choice screen we land on row 0 and force a scroll to commit.
+
+	private static readonly PERMISSION_OPTIONS: Array<{
+		decision: 'allow' | 'always-allow' | 'deny'
+		label: string
+	}> = [
+		{ decision: 'allow', label: 'Allow once' },
+		{ decision: 'always-allow', label: 'Allow for session' },
+		{ decision: 'deny', label: 'Deny' },
+	]
+
+	private async pushChatPermission(): Promise<boolean> {
+		if (this.rendering) return false
+		this.rendering = true
+		try {
+			const req = this.state.chatPermissionRequest
+			if (!req) return false
+			// Title bar: "Run <toolName>?" — kept short so the title-bar's
+			// 40 px height isn't pushed into wrap territory. Tool name
+			// already capped by the SDK + our own truncation, fine to
+			// pass through.
+			const titleText = `Run ${req.toolName}?`
+			const idx = Math.max(0, Math.min(
+				this.state.chatPermissionIndex ?? 0,
+				GlassesApp.PERMISSION_OPTIONS.length - 1,
+			))
+			this.state.chatPermissionIndex = idx
+			const title = new TextContainerProperty({
+				xPosition: 0,
+				yPosition: 0,
+				width: W,
+				height: TITLE_BAR_H,
+				borderWidth: 0,
+				borderColor: 0,
+				borderRadius: 0,
+				paddingLength: 6,
+				containerID: CHAT_PERM_TITLE_ID,
+				containerName: 'perm-title',
+				isEventCapture: 0,
+				content: titleText,
+			})
+			const labels = GlassesApp.PERMISSION_OPTIONS.map((o) => o.label)
+			const list = new ListContainerProperty({
+				xPosition: 0,
+				yPosition: TITLE_BAR_H,
+				width: W,
+				height: H - TITLE_BAR_H,
+				borderWidth: 0,
+				borderColor: 5,
+				borderRadius: 0,
+				paddingLength: 4,
+				containerID: CHAT_PERM_LIST_ID,
+				containerName: 'chat-perm',
+				isEventCapture: 1,
+				itemContainer: new ListItemContainerProperty({
+					itemCount: labels.length,
+					itemWidth: W - 8,
+					isItemSelectBorderEn: 1,
+					itemName: labels,
+				}),
+			})
+			const ok = await this.renderPage('chat-permission', {
+				containerTotalNum: 2,
+				textObject: [title],
+				listObject: [list],
+			})
+			if (!ok) return false
+			this.state.screen = 'chat-permission'
+			this.activeContainerName = 'chat-perm'
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	private async pushChatChoice(): Promise<boolean> {
+		if (this.rendering) return false
+		this.rendering = true
+		try {
+			const req = this.state.chatChoiceRequest
+			if (!req) return false
+			// Title bar carries the question (truncated). Long questions
+			// get clipped — the phone's overlay shows the full text so
+			// this is just the at-a-glance prompt.
+			const titleText = trunc(sanitize(req.question), ITEM_NAME_MAX)
+			const labels = req.options.length > 0
+				? req.options.map((o) => trunc(sanitize(o), ITEM_NAME_MAX))
+				: ['  (no options)']
+			const idx = Math.max(0, Math.min(
+				this.state.chatChoiceIndex ?? 0,
+				Math.max(0, labels.length - 1),
+			))
+			this.state.chatChoiceIndex = idx
+			const title = new TextContainerProperty({
+				xPosition: 0,
+				yPosition: 0,
+				width: W,
+				height: TITLE_BAR_H,
+				borderWidth: 0,
+				borderColor: 0,
+				borderRadius: 0,
+				paddingLength: 6,
+				containerID: CHAT_CHOICE_TITLE_ID,
+				containerName: 'choice-title',
+				isEventCapture: 0,
+				content: titleText,
+			})
+			const list = new ListContainerProperty({
+				xPosition: 0,
+				yPosition: TITLE_BAR_H,
+				width: W,
+				height: H - TITLE_BAR_H,
+				borderWidth: 0,
+				borderColor: 5,
+				borderRadius: 0,
+				paddingLength: 4,
+				containerID: CHAT_CHOICE_LIST_ID,
+				containerName: 'chat-choice',
+				isEventCapture: 1,
+				itemContainer: new ListItemContainerProperty({
+					itemCount: labels.length,
+					itemWidth: W - 8,
+					isItemSelectBorderEn: 1,
+					itemName: labels,
+				}),
+			})
+			const ok = await this.renderPage('chat-choice', {
+				containerTotalNum: 2,
+				textObject: [title],
+				listObject: [list],
+			})
+			if (!ok) return false
+			this.state.screen = 'chat-choice'
+			this.activeContainerName = 'chat-choice'
+			return true
+		} finally {
+			this.rendering = false
+		}
+	}
+
+	private handleChatPermissionList(et: OsEventTypeList, idx: number | undefined) {
+		const req = this.state.chatPermissionRequest
+		if (!req) return
+		const total = GlassesApp.PERMISSION_OPTIONS.length
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			// Cancel = deny + return.
+			void this.commitChatPermissionDecision('deny')
+			return
+		}
+		const nextIndex = this.resolveTargetIndex(
+			et,
+			idx,
+			this.state.chatPermissionIndex ?? 0,
+			total,
+		)
+		if (
+			et === OsEventTypeList.SCROLL_TOP_EVENT ||
+			et === OsEventTypeList.SCROLL_BOTTOM_EVENT
+		) {
+			if (nextIndex >= 0) {
+				this.state.chatPermissionIndex = nextIndex
+				this.notify()
+			}
+			return
+		}
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			if (nextIndex < 0) return
+			this.state.chatPermissionIndex = nextIndex
+			this.lastNavAt = Date.now()
+			const decision = GlassesApp.PERMISSION_OPTIONS[nextIndex].decision
+			void this.commitChatPermissionDecision(decision)
+		}
+	}
+
+	private handleChatChoiceList(et: OsEventTypeList, idx: number | undefined) {
+		const req = this.state.chatChoiceRequest
+		if (!req) return
+		const total = req.options.length
+		if (et === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+			// Cancel = empty choice (server treats empty as "user
+			// cancelled" — same as Esc on the phone overlay).
+			void this.commitChatChoiceDecision('')
+			return
+		}
+		if (total === 0) return
+		const nextIndex = this.resolveTargetIndex(
+			et,
+			idx,
+			this.state.chatChoiceIndex ?? 0,
+			total,
+		)
+		if (
+			et === OsEventTypeList.SCROLL_TOP_EVENT ||
+			et === OsEventTypeList.SCROLL_BOTTOM_EVENT
+		) {
+			if (nextIndex >= 0) {
+				this.state.chatChoiceIndex = nextIndex
+				this.notify()
+			}
+			return
+		}
+		if (et === OsEventTypeList.CLICK_EVENT) {
+			if (nextIndex < 0) return
+			this.state.chatChoiceIndex = nextIndex
+			this.lastNavAt = Date.now()
+			void this.commitChatChoiceDecision(req.options[nextIndex])
+		}
+	}
+
+	private async commitChatPermissionDecision(
+		decision: 'allow' | 'always-allow' | 'deny',
+	): Promise<void> {
+		const req = this.state.chatPermissionRequest
+		if (!req) return
+		// Fire the handler first so the phone can dismiss its overlay
+		// in lockstep; clear local state next; restore the previous
+		// screen last so renderCurrent picks up clean state.
+		if (this.chatPermissionDecisionHandler) {
+			this.chatPermissionDecisionHandler(req.requestId, decision)
+		}
+		this.state.chatPermissionRequest = null
+		this.state.chatPermissionIndex = 0
+		await this.restorePreviousScreen()
+	}
+
+	private async commitChatChoiceDecision(choice: string): Promise<void> {
+		const req = this.state.chatChoiceRequest
+		if (!req) return
+		if (this.chatChoiceDecisionHandler) {
+			this.chatChoiceDecisionHandler(req.requestId, choice)
+		}
+		this.state.chatChoiceRequest = null
+		this.state.chatChoiceIndex = 0
+		await this.restorePreviousScreen()
+	}
+
+	private async restorePreviousScreen(): Promise<void> {
+		const prev = this.state.chatPreviousScreen
+		this.state.chatPreviousScreen = undefined
+		if (!prev) {
+			// Default fall-back is the menu — safe everywhere, never
+			// strands the user on a request screen with stale state.
+			// uiHidden=true uses the menu render path; preserves the
+			// previous screen field for the next un-hide.
+			this.state.uiHidden = true
+			await this.pushMenu()
+		} else {
+			this.state.screen = prev
+			this.state.uiHidden = false
+			await this.renderCurrent()
+		}
+		this.notify()
+	}
+
 	// Public API — phone-side ChatDetailPane drives these.
 
 	async enterChatList(opts: {
@@ -1203,6 +1499,104 @@ export class GlassesApp {
 	private chatSessionPickedHandler: ((sessionId: string) => void) | null = null
 	setChatSessionPickedHandler(h: ((sessionId: string) => void) | null): void {
 		this.chatSessionPickedHandler = h
+	}
+
+	// Glasses → phone CC permission decision sync. Fires when the user
+	// commits a choice on chat-permission so the phone can dismiss its
+	// overlay and ship the response over the WS in lockstep. Decision
+	// matches the wire shape of cc-permission-response.
+	private chatPermissionDecisionHandler:
+		((requestId: string, decision: 'allow' | 'always-allow' | 'deny') => void)
+		| null = null
+	setChatPermissionDecisionHandler(
+		h: ((requestId: string, decision: 'allow' | 'always-allow' | 'deny') => void) | null,
+	): void {
+		this.chatPermissionDecisionHandler = h
+	}
+
+	// Same shape for chat-choice. Empty string is the cancel signal —
+	// the server-side prompt_user_choice tool already treats '' as a
+	// user-cancelled choice, so the wire stays uniform across surfaces.
+	private chatChoiceDecisionHandler:
+		((requestId: string, choice: string) => void)
+		| null = null
+	setChatChoiceDecisionHandler(
+		h: ((requestId: string, choice: string) => void) | null,
+	): void {
+		this.chatChoiceDecisionHandler = h
+	}
+
+	// Phone → glasses: open the hands-free permission screen. Captures
+	// the current screen so we can return on commit / cancel. Idempotent
+	// — calling twice in a row with the same requestId just refreshes
+	// the title (the SDK rebuilds the page); a different requestId
+	// overrides the previous one (the phone overlay does the same).
+	async enterChatPermission(args: {
+		requestId: string
+		toolName: string
+		input: unknown
+	}): Promise<void> {
+		// Only capture previous screen the first time — back-to-back
+		// requests shouldn't make us forget the original surface.
+		if (
+			!this.state.chatPermissionRequest &&
+			!this.state.chatChoiceRequest &&
+			this.state.screen !== 'chat-permission' &&
+			this.state.screen !== 'chat-choice'
+		) {
+			this.state.chatPreviousScreen = this.state.screen
+		}
+		this.state.chatPermissionRequest = {
+			requestId: args.requestId,
+			toolName: args.toolName,
+			input: args.input,
+		}
+		this.state.chatPermissionIndex = 0
+		this.state.uiHidden = false
+		await this.pushChatPermission()
+		this.notify()
+	}
+
+	async enterChatChoice(args: {
+		requestId: string
+		question: string
+		options: string[]
+	}): Promise<void> {
+		if (
+			!this.state.chatPermissionRequest &&
+			!this.state.chatChoiceRequest &&
+			this.state.screen !== 'chat-permission' &&
+			this.state.screen !== 'chat-choice'
+		) {
+			this.state.chatPreviousScreen = this.state.screen
+		}
+		this.state.chatChoiceRequest = {
+			requestId: args.requestId,
+			question: args.question,
+			options: args.options,
+		}
+		this.state.chatChoiceIndex = 0
+		this.state.uiHidden = false
+		await this.pushChatChoice()
+		this.notify()
+	}
+
+	// Phone-driven dismissal — fires when the phone overlay commits
+	// FIRST (faster tap, etc.) so the glasses surface clears in
+	// lockstep without the user having to hit double-click on the
+	// glasses to return.
+	async leaveChatPermission(): Promise<void> {
+		if (!this.state.chatPermissionRequest) return
+		this.state.chatPermissionRequest = null
+		this.state.chatPermissionIndex = 0
+		await this.restorePreviousScreen()
+	}
+
+	async leaveChatChoice(): Promise<void> {
+		if (!this.state.chatChoiceRequest) return
+		this.state.chatChoiceRequest = null
+		this.state.chatChoiceIndex = 0
+		await this.restorePreviousScreen()
 	}
 
 	// 0/999 counter visibility on chat-prompt. Toggleable from the
@@ -2270,6 +2664,8 @@ export class GlassesApp {
 		else if (this.state.screen === 'remote-list') this.handleRemoteListInput(et, idx)
 		else if (this.state.screen === 'doc-home') this.handleDocHomeList(et, idx)
 		else if (this.state.screen === 'chat-sessions') this.handleChatSessionsList(et, idx)
+		else if (this.state.screen === 'chat-permission') this.handleChatPermissionList(et, idx)
+		else if (this.state.screen === 'chat-choice') this.handleChatChoiceList(et, idx)
 	}
 
 	private handleNotesList(et: OsEventTypeList, idx: number | undefined) {
@@ -2725,7 +3121,9 @@ export class GlassesApp {
 			(this.state.screen === 'mode-menu' ||
 				this.state.screen === 'remote-list' ||
 				this.state.screen === 'doc-home' ||
-				this.state.screen === 'chat-sessions') &&
+				this.state.screen === 'chat-sessions' ||
+				this.state.screen === 'chat-permission' ||
+				this.state.screen === 'chat-choice') &&
 			(et === OsEventTypeList.SCROLL_TOP_EVENT ||
 				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
 				et === OsEventTypeList.CLICK_EVENT)
@@ -2733,6 +3131,8 @@ export class GlassesApp {
 			if (this.state.screen === 'mode-menu') this.handleModeMenuList(et, undefined)
 			else if (this.state.screen === 'remote-list') this.handleRemoteListInput(et, undefined)
 			else if (this.state.screen === 'doc-home') this.handleDocHomeList(et, undefined)
+			else if (this.state.screen === 'chat-permission') this.handleChatPermissionList(et, undefined)
+			else if (this.state.screen === 'chat-choice') this.handleChatChoiceList(et, undefined)
 			else this.handleChatSessionsList(et, undefined)
 			return
 		}
@@ -2799,6 +3199,14 @@ export class GlassesApp {
 		}
 		if (this.state.screen === 'chat-sessions') {
 			this.handleChatSessionsList(et, undefined)
+			return
+		}
+		if (this.state.screen === 'chat-permission') {
+			this.handleChatPermissionList(et, undefined)
+			return
+		}
+		if (this.state.screen === 'chat-choice') {
+			this.handleChatChoiceList(et, undefined)
 			return
 		}
 		if (this.state.screen === 'remote-list') {

@@ -72,6 +72,15 @@ export const CHAT_SESSIONS_TITLE_ID = 22
 export const CHAT_COUNTER_ID = 23
 export const CHAT_COUNTER_W = 96
 export const CHAT_COUNTER_H = 40
+// Hands-free Claude Code permission / choice screens. Pushed when a
+// cc-permission-request / cc-choice-request arrives so the user can
+// commit without picking up the phone. Title (top), list (rest);
+// container names stay <16 chars to avoid the silent-rejection bug
+// chat-sessions-title hit earlier.
+export const CHAT_PERM_TITLE_ID = 24
+export const CHAT_PERM_LIST_ID = 25
+export const CHAT_CHOICE_TITLE_ID = 26
+export const CHAT_CHOICE_LIST_ID = 27
 export const BUSY_W = 56
 export const BUSY_H = 40
 export const BUSY_X = W - BUSY_W - 4 // 4 px margin from the right edge

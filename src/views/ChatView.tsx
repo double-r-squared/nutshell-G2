@@ -873,9 +873,17 @@ function ChatDetailPane({
 	// format is final, only the input surface differs.
 	const [pendingPermission, setPendingPermission] = useState<CCPermissionRequestPayload | null>(null)
 	const [pendingChoice, setPendingChoice] = useState<CCChoiceRequestPayload | null>(null)
+	// Phone overlay + glasses screen render in parallel. Whichever
+	// surface commits first wins; the other clears via the
+	// leaveChatPermission / leaveChatChoice push.
 	const onCCPermissionCb = useCallback((_turnId: string, payload: CCPermissionRequestPayload) => {
 		setPendingPermission(payload)
-	}, [])
+		void glassesApp.enterChatPermission({
+			requestId: payload.requestId,
+			toolName: payload.toolName,
+			input: payload.input,
+		})
+	}, [glassesApp])
 	const onCCChoiceCb = useCallback((_turnId: string, payload: CCChoiceRequestPayload) => {
 		// Empty options = nothing for the user to pick. Auto-cancel so
 		// the SDK doesn't hang waiting on a malformed choice request.
@@ -884,7 +892,12 @@ function ChatDetailPane({
 			return
 		}
 		setPendingChoice(payload)
-	}, [])
+		void glassesApp.enterChatChoice({
+			requestId: payload.requestId,
+			question: payload.question,
+			options: payload.options,
+		})
+	}, [glassesApp])
 	// Refs let onCCChoiceCb's auto-cancel above call sendChoiceResponse
 	// without re-creating the callback when the function identity
 	// changes. Same shape as the existing token / done refs.
@@ -916,6 +929,26 @@ function ChatDetailPane({
 		sendPermissionResponseRef.current = sendPermissionResponse
 		sendChoiceResponseRef.current = sendChoiceResponse
 	}, [sendPermissionResponse, sendChoiceResponse])
+
+	// Glasses → phone CC decision sync. When the user commits a
+	// permission or choice on chat-permission / chat-choice, the
+	// controller fires the corresponding decision handler. We ship the
+	// response over the WS and clear the phone overlay so the two
+	// surfaces stay in lockstep without forcing a duplicate tap.
+	useEffect(() => {
+		glassesApp.setChatPermissionDecisionHandler((requestId, decision) => {
+			sendPermissionResponseRef.current?.(requestId, decision)
+			setPendingPermission(null)
+		})
+		glassesApp.setChatChoiceDecisionHandler((requestId, choice) => {
+			sendChoiceResponseRef.current?.(requestId, choice)
+			setPendingChoice(null)
+		})
+		return () => {
+			glassesApp.setChatPermissionDecisionHandler(null)
+			glassesApp.setChatChoiceDecisionHandler(null)
+		}
+	}, [glassesApp])
 
 	// Pre-truncated topic strings the glasses can render verbatim.
 	// Using getTopicChars so the user's overview-nav width budget
@@ -1286,6 +1319,7 @@ function ChatDetailPane({
 					onDecide={(decision) => {
 						sendPermissionResponse(pendingPermission.requestId, decision)
 						setPendingPermission(null)
+						void glassesApp.leaveChatPermission()
 					}}
 				/>
 			)}
@@ -1295,6 +1329,7 @@ function ChatDetailPane({
 					onChoose={(choice) => {
 						sendChoiceResponse(pendingChoice.requestId, choice)
 						setPendingChoice(null)
+						void glassesApp.leaveChatChoice()
 					}}
 				/>
 			)}
