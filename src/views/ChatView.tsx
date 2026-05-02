@@ -630,8 +630,22 @@ function SortableSessionCard({
 	// user flips routing settings without re-rendering. See
 	// resolveSessionDisplayModel for the decision tree.
 	const displayModel = resolveSessionDisplayModel(session)
-	const provider = providerFor(displayModel)
-	const stripeColor = displayModel ? provider.color : 'transparent'
+	const isCC = session.provider === 'claude-code'
+	// CC sessions always get the Anthropic stripe even when the user
+	// hasn't picked a specific model yet — the route is fixed (Claude
+	// Code), only the underlying model is unset. Auto sessions only
+	// stripe when a current route resolves to a known provider.
+	const provider = providerFor(displayModel || (isCC ? 'claude' : undefined))
+	const stripeColor = displayModel || isCC ? provider.color : 'transparent'
+	// What to show in the inline label next to the title. CC sessions
+	// without a picked model fall back to 'Claude' so the row still
+	// communicates 'this is the CC route'; auto sessions hide the
+	// label when no route resolves.
+	const modelLabel = displayModel
+		? shortModelLabel(displayModel)
+		: isCC
+		? 'Claude'
+		: ''
 	return (
 		<Card
 			ref={setNodeRef}
@@ -655,27 +669,27 @@ function SortableSessionCard({
 			/>
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 flex-1">
-					<h3 className="text-default-title text-text break-words">
-						{session.title}
-					</h3>
-					<div className="flex items-center gap-2 mt-1">
-						{displayModel && (
+					<div className="flex items-center gap-2 min-w-0">
+						{modelLabel && (
 							<span
 								className="text-[10px] font-mono shrink-0"
 								style={{ color: provider.color }}
 								title={
 									provider.label
-										? `${provider.label} · ${displayModel}`
-										: displayModel
+										? `${provider.label} · ${displayModel || 'no model selected'}`
+										: displayModel || ''
 								}
 							>
-								{shortModelLabel(displayModel)}
+								{modelLabel}
 							</span>
 						)}
-						<p className="text-[13px] text-text-dim tracking-[-0.13px] truncate flex-1 min-w-0">
-							{summary}
-						</p>
+						<h3 className="text-default-title text-text break-words min-w-0 flex-1">
+							{session.title}
+						</h3>
 					</div>
+					<p className="text-[13px] text-text-dim tracking-[-0.13px] mt-1 truncate">
+						{summary}
+					</p>
 				</div>
 				<div className="flex items-center gap-1 shrink-0">
 					<button
