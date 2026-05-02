@@ -1002,6 +1002,62 @@ function ChatDetailPane({
 		void stt.start()
 	}, [stt])
 
+	// Glasses-side voice gesture wiring. The locked state machine:
+	//
+	//   empty input + tap            → start recording
+	//   recording + tap              → pause (stop) + transcribe
+	//   transcript present + tap     → commit (existing onCommit path)
+	//   transcript present + 2-tap   → clear & re-record
+	//   empty input + 2-tap          → chat-expanded (existing default)
+	//
+	// Phone owns the state machine; controller dispatches our
+	// chatPromptVoiceTap/DoubleTap handlers when the session is in
+	// STT mode. Handlers read live state via refs so the closure
+	// stays correct even when state changes between gesture fires.
+	const draftTextRef = useRef(draftText)
+	useEffect(() => { draftTextRef.current = draftText }, [draftText])
+	const sttStateRef = useRef(stt.state)
+	useEffect(() => { sttStateRef.current = stt.state }, [stt.state])
+	useEffect(() => {
+		glassesApp.setChatPromptInputMode(isSttMode ? 'stt' : 'text')
+	}, [glassesApp, isSttMode])
+	useEffect(() => {
+		glassesApp.setChatPromptVoiceTapHandler(() => {
+			const draft = draftTextRef.current.trim()
+			const state = sttStateRef.current
+			if (state === 'listening') {
+				stt.stop()
+				return
+			}
+			if (state === 'connecting') return
+			if (!draft) {
+				stt.reset()
+				void stt.start()
+				return
+			}
+			// Transcript present — commit (same as text-mode tap).
+			commitRef.current()
+		})
+		glassesApp.setChatPromptVoiceDoubleTapHandler(() => {
+			const draft = draftTextRef.current.trim()
+			if (draft) {
+				// Clear & re-record. Empty out draft + STT state, kick
+				// off a fresh recording without paging away.
+				setDraftText('')
+				stt.reset()
+				void stt.start()
+				return
+			}
+			// Empty + double-tap = chat-expanded. Mirrors the default
+			// chat-prompt double-tap behaviour text mode keeps.
+			void glassesApp.enterChatExpanded()
+		})
+		return () => {
+			glassesApp.setChatPromptVoiceTapHandler(null)
+			glassesApp.setChatPromptVoiceDoubleTapHandler(null)
+		}
+	}, [glassesApp, stt])
+
 	// VAD silence threshold — read once at hook-mount; re-read when the
 	// user changes the slider in Settings doesn't apply mid-session.
 	// Documented limitation; live-update is a Sprint 5+ polish item.

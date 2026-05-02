@@ -1501,6 +1501,32 @@ export class GlassesApp {
 		this.chatSessionPickedHandler = h
 	}
 
+	// chat-prompt input mode — pushed from the phone whenever the
+	// active session's inputMode changes. Drives whether tap and
+	// double-tap on chat-prompt fire the voice handlers below or
+	// fall through to the legacy commit / chat-expanded behaviour.
+	private chatPromptInputMode: 'text' | 'stt' = 'text'
+	setChatPromptInputMode(mode: 'text' | 'stt'): void {
+		this.chatPromptInputMode = mode
+	}
+
+	// Voice gestures on chat-prompt. Single-tap routes through
+	// voiceTapHandler — phone reads its own STT state + draftText to
+	// decide whether the tap means "start recording" / "pause" /
+	// "commit". Double-tap routes through voiceDoubleTapHandler —
+	// phone decides "clear & re-record" (transcript present) vs
+	// "chat-expanded" (empty, default behaviour). Keeping the state
+	// machine on the phone side keeps the controller simple — we
+	// just route gestures to the right callback.
+	private chatPromptVoiceTapHandler: (() => void) | null = null
+	setChatPromptVoiceTapHandler(h: (() => void) | null): void {
+		this.chatPromptVoiceTapHandler = h
+	}
+	private chatPromptVoiceDoubleTapHandler: (() => void) | null = null
+	setChatPromptVoiceDoubleTapHandler(h: (() => void) | null): void {
+		this.chatPromptVoiceDoubleTapHandler = h
+	}
+
 	// Glasses → phone CC permission decision sync. Fires when the user
 	// commits a choice on chat-permission so the phone can dismiss its
 	// overlay and ship the response over the WS in lockstep. Decision
@@ -1642,6 +1668,24 @@ export class GlassesApp {
 	}
 
 	private handleChatPromptInput(et: OsEventTypeList) {
+		// STT mode hijacks the gesture set: tap and double-tap fire
+		// voice handlers the phone decides how to interpret based on
+		// current STT state + draftText. Phone owns the state machine,
+		// controller just routes the gesture to the right handler.
+		// Handlers may be null if the phone hasn't wired them yet
+		// (mid-mount, or session toggle in flight) — fall through to
+		// the legacy text-mode behaviour rather than swallowing the
+		// gesture.
+		if (this.chatPromptInputMode === 'stt') {
+			if (et === OsEventTypeList.CLICK_EVENT && this.chatPromptVoiceTapHandler) {
+				this.chatPromptVoiceTapHandler()
+				return
+			}
+			if (et === OsEventTypeList.DOUBLE_CLICK_EVENT && this.chatPromptVoiceDoubleTapHandler) {
+				this.chatPromptVoiceDoubleTapHandler()
+				return
+			}
+		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
 			// Don't fire send if there's no text. Phone-side onCommit
 			// has the same guard but the closure can briefly carry a
