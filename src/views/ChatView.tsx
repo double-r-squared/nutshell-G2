@@ -110,16 +110,34 @@ const VERBOSITY_PROMPTS: Record<ChatVerbosity, string> = {
 // constraint on top. Tool calls and their results are unaffected —
 // only the model's spoken-to-the-user text needs to be ASCII so the
 // 999-byte text container can render it without clipping.
+//
+// Phrased as a hard override because the SDK's built-in system
+// prompt heavily encourages markdown formatting. A polite addendum
+// gets diluted; this one names the conflicting defaults explicitly
+// and tells the model to ignore them for the *output* surface only.
 const CC_HARNESS = [
-	'Your final text replies to the user are rendered on a heads-up display',
-	'with a 999-byte plain-text container.',
-	'Output plain ASCII only — no markdown headers, no bullet lists,',
-	'no code fences, no smart quotes, no em dashes.',
-	'Tool calls and tool results render separately and are unaffected;',
-	'only your text replies need to be plain.',
-	'If you need to show code, describe it inline.',
-	'Brevity helps; the display paginates long replies.',
-].join(' ')
+	'OUTPUT FORMAT OVERRIDE — read this before generating any reply.',
+	'',
+	'Your text replies to the user are rendered on smart-glasses HUD',
+	'(999-byte plain-text container, no markdown renderer).',
+	'This OVERRIDES the default formatting guidance: do not use markdown',
+	'in your replies even though earlier instructions encouraged it.',
+	'',
+	'Forbidden in your text replies: # headers, ** bold **, * italic *,',
+	'`backticks`, ```code fences```, - bullet lists, 1. numbered lists,',
+	'> blockquotes, [links](url), tables, em dashes (—), curly quotes (“ ” ‘ ’).',
+	'',
+	'Allowed: plain ASCII prose. Newlines for paragraph breaks. Inline code',
+	'described in words ("the userId field" not "`userId`").',
+	'',
+	'This rule applies ONLY to your spoken-to-the-user text. Tool calls',
+	'(Read, Edit, Bash, Write, Grep, Glob, etc.) and their inputs are',
+	'unaffected — those render in a separate UI layer and need their',
+	'normal arguments. Plan freely with tools; just speak plainly.',
+	'',
+	'Be terse. The display paginates long replies, but brevity is still',
+	'better. Don\'t restate the question or preface ("Sure, ", "I\'ll ", etc).',
+].join('\n')
 
 // Number of prior turns to carry into the harness as user/assistant
 // pairs. Skips turns with empty replies (in-flight or errored) so the

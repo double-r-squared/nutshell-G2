@@ -540,7 +540,14 @@ export class GlassesApp {
 				? `[${idx + 1}/${topics.length}] ${topics[idx]}\n\n`
 				: ''
 		const headerBytes = byteLength(headerLine)
-		const bodyBudget = Math.max(40, STARTUP_TEXT_BYTES - headerBytes)
+		// Cap to the user's preview-chars preference so the chat KnobsRow
+		// slider actually has an effect — was previously rendering the
+		// full STARTUP_TEXT_BYTES (999B) regardless of slider position.
+		// chat-expanded paginates the full reply on tap, so this is a
+		// "show less in the overview, tap to read" knob rather than a
+		// content-truncation one. Same shape as the overview screen.
+		const previewBudget = Math.min(STARTUP_TEXT_BYTES, getPreviewChars())
+		const bodyBudget = Math.max(40, previewBudget - headerBytes)
 		const previewBody = headerLine + truncBytes(previewSrc, bodyBudget)
 		const nav = new TextContainerProperty({
 			xPosition: 0,
