@@ -487,12 +487,15 @@ function ChatDetailPane({
 		setPending({ turnId, prompt: text, reply: '' })
 		setDraftText('')
 		send('')                                 // clear glasses input echo
-		void glassesApp.setBusy('openrouter')    // show in-flight glyph
-		// Drop the input region and surface chat-expanded for the
-		// streaming reply — same effect as double-tapping chat-prompt
-		// on the glasses. The user just sent; they want to read the
-		// response, not look at the input box that's now empty.
-		void glassesApp.enterChatExpanded()
+		// Sequential — pushChatExpanded sets state.screen, THEN setBusy's
+		// renderCurrent picks it up and rebuilds chat-expanded with the
+		// in-flight glyph on top. Doing both as concurrent voids let
+		// them race for `this.rendering`; whichever lost dropped its
+		// render, so the auto-dismiss landed only ~half the time.
+		void (async () => {
+			await glassesApp.enterChatExpanded()
+			await glassesApp.setBusy('openrouter')
+		})()
 		streamPrompt({
 			sessionId: session.id,
 			turnId,

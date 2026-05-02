@@ -1225,6 +1225,13 @@ export class GlassesApp {
 
 	private handleChatPromptInput(et: OsEventTypeList) {
 		if (et === OsEventTypeList.CLICK_EVENT) {
+			// Don't fire send if there's no text. Phone-side onCommit
+			// has the same guard but the closure can briefly carry a
+			// stale draft after a clear; checking state.chatDisplayedInput
+			// here is the authoritative source (mirrors the latest
+			// updateChatInput from the phone).
+			const text = (this.state.chatDisplayedInput ?? '').trim()
+			if (!text) return
 			if (this.chatSendHandler) this.chatSendHandler()
 			return
 		}
@@ -2711,13 +2718,20 @@ export class GlassesApp {
 		// system events, same shape as the list screens above.
 		if (
 			(this.state.screen === 'chat-list' ||
+				this.state.screen === 'chat-prompt' ||
 				this.state.screen === 'chat-expanded') &&
 			(et === OsEventTypeList.SCROLL_TOP_EVENT ||
 				et === OsEventTypeList.SCROLL_BOTTOM_EVENT ||
 				et === OsEventTypeList.CLICK_EVENT)
 		) {
+			// chat-prompt added: SDK fires single-tap as sysEvent some
+			// of the time (rest as textEvent, caught in handleText).
+			// Without this branch, those sysEvent taps fell through to
+			// the bottom double-click guard and were dropped — so
+			// "single-tap to send" worked intermittently.
 			if (this.state.screen === 'chat-list') this.handleChatListInput(et)
-			else this.handleChatExpandedInput(et)
+			else if (this.state.screen === 'chat-expanded') this.handleChatExpandedInput(et)
+			else this.handleChatPromptInput(et)
 			return
 		}
 
