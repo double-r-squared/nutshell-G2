@@ -593,10 +593,7 @@ export class GlassesApp {
 			yPosition: 0,
 			width: split - OVW_GAP,
 			height: H,
-			// Border dropped per the unified-home polish — the topic
-			// list reads cleaner without the box outline. The selected
-			// row's active-row marker provides enough visual structure.
-			borderWidth: 0,
+			borderWidth: 1,
 			borderColor: 8,
 			borderRadius: 12,
 			paddingLength: 4,
