@@ -463,8 +463,14 @@ export class GlassesApp {
 		// menu reads as a compact column instead of a full-width list.
 		const labels = listLabelsForMenu(this.state.menuTarget)
 		const MENU_W = 240
+		// Nudge the menu list right 15px so the labels align vertically
+		// with the time strip above. The two containers have different
+		// widths (TIME_W=200, MENU_W=240) so a pure horizontal-center
+		// leaves a 20px gap on the left between time text and menu
+		// labels — adding the offset closes most of that gap visually.
+		const MENU_X_OFFSET = 15
 		const menu = new ListContainerProperty({
-			xPosition: Math.floor((W - MENU_W) / 2),
+			xPosition: Math.floor((W - MENU_W) / 2) + MENU_X_OFFSET,
 			yPosition: 40,
 			width: MENU_W,
 			height: H - 40,
