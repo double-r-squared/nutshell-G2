@@ -827,6 +827,11 @@ export class GlassesApp {
 		} else {
 			await this.pushChatList()
 		}
+		// Mirror the pick to the phone webview so the chat detail pane
+		// opens on the same session the glasses just entered. Fires
+		// after the glasses render so the phone-side useEffect for
+		// "session opened" doesn't re-push duplicate state.
+		if (this.chatSessionPickedHandler) this.chatSessionPickedHandler(session.id)
 		this.notify()
 	}
 
@@ -1186,6 +1191,18 @@ export class GlassesApp {
 	private chatLeftHandler: (() => void) | null = null
 	setChatLeftHandler(h: (() => void) | null): void {
 		this.chatLeftHandler = h
+	}
+
+	// Glasses → phone session-picker sync. Fires when the user clicks a
+	// session row on the glasses chat-sessions screen so the phone can
+	// open the matching chat-detail pane in lockstep. Mirrors the
+	// existing chatLeftHandler pattern; both implement glasses↔phone
+	// navigation unity. The handler is called with the picked session
+	// id; the phone resolves it through useSessions() and switches its
+	// pane state.
+	private chatSessionPickedHandler: ((sessionId: string) => void) | null = null
+	setChatSessionPickedHandler(h: ((sessionId: string) => void) | null): void {
+		this.chatSessionPickedHandler = h
 	}
 
 	// 0/999 counter visibility on chat-prompt. Toggleable from the

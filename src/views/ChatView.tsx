@@ -303,6 +303,17 @@ export function ChatView() {
 		return () => glassesApp.setChatLeftHandler(null)
 	}, [glassesApp])
 
+	// Glasses → phone session-picker sync. When the user clicks a
+	// session on the glasses chat-sessions screen, the phone opens the
+	// matching chat detail pane so what's on the webview tracks what
+	// the glasses just entered. Same shape as chatLeftHandler.
+	useEffect(() => {
+		glassesApp.setChatSessionPickedHandler((sessionId) => {
+			setPane({ kind: 'detail', sessionId })
+		})
+		return () => glassesApp.setChatSessionPickedHandler(null)
+	}, [glassesApp])
+
 	if (pane.kind === 'list') {
 		return <SessionsListPane onOpen={(id) => setPane({ kind: 'detail', sessionId: id })} />
 	}
@@ -382,15 +393,16 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 				</h2>
 				<div className="flex items-center gap-2">
 					<Button
+						variant="secondary"
+						size="sm"
 						onClick={() => setShowCCPicker(true)}
-						className="h-9"
 						aria-label="New Claude Code session"
 						title="New Claude Code session"
 					>
-						<span className="mr-1 font-mono text-[12px]">cc</span>
+						<span className="mr-1 font-mono text-[11px]">cc</span>
 						New CC
 					</Button>
-					<Button onClick={onNew} className="h-9">
+					<Button variant="highlight" size="sm" onClick={onNew}>
 						<IcEditNew width={16} height={16} className="mr-1" />
 						New chat
 					</Button>

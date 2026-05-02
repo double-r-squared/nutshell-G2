@@ -71,7 +71,11 @@
 		--color-text: #f0ebe3;
 		--color-text-dim: #8a7f72;
 		--color-text-muted: #5c5347;
-		--color-text-highlight: #ffffff;
+		/* Inverse of --color-accent so highlight-variant buttons get
+		   readable contrast — white button + dark text, mirroring the
+		   light theme's dark button + white text. Was #ffffff, which
+		   matched the accent and rendered button labels invisible. */
+		--color-text-highlight: #0c0a07;
 
 		--color-bg: #0c0a07;
 		--color-surface: #161310;
