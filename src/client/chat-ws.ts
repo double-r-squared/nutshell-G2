@@ -82,11 +82,14 @@ interface ChatKeysHookState {
 	// appendSystemPrompt is appended to the SDK's built-in system
 	// prompt for this turn (used by the phone to constrain output
 	// formatting for the HUD without losing tool-use intelligence).
+	// model is an optional SDK model id ('claude-opus-4-7', etc.) —
+	// when omitted, the server lets the SDK pick its own default.
 	sendCCPrompt: (turnId: string, args: {
 		prompt: string
 		claudeCodeSessionId?: string
 		cwd?: string
 		appendSystemPrompt?: string
+		model?: string
 	}) => void
 	// User's reply to a cc-permission-request.
 	sendPermissionResponse: (requestId: string, decision: CCPermissionDecision) => void
@@ -405,6 +408,7 @@ export function useChatKeys(
 			claudeCodeSessionId?: string
 			cwd?: string
 			appendSystemPrompt?: string
+			model?: string
 		},
 	) => {
 		const ws = wsRef.current
@@ -426,6 +430,7 @@ export function useChatKeys(
 		if (args.claudeCodeSessionId) frame.claudeCodeSessionId = args.claudeCodeSessionId
 		if (args.cwd) frame.cwd = args.cwd
 		if (args.appendSystemPrompt) frame.appendSystemPrompt = args.appendSystemPrompt
+		if (args.model) frame.model = args.model
 		void encryptedFrame(frame, server.key)
 			.then((wire) => {
 				try { ws.send(wire) } catch (err) {

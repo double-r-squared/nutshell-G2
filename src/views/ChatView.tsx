@@ -49,6 +49,8 @@ import {
 	fetchClaudeCodeTurns,
 	getClaudeCodeStatus,
 	listClaudeCodeSessions,
+	resolveCCModel,
+	shortModelLabel,
 	type ClaudeCodeSessionMeta,
 	type ClaudeCodeStatus,
 } from '../client/claude-code'
@@ -647,9 +649,16 @@ function SortableSessionCard({
 						)}
 						<span className="break-words min-w-0">{session.title}</span>
 					</h3>
-					<p className="text-[13px] text-text-dim tracking-[-0.13px] mt-1 truncate">
-						{summary}
-					</p>
+					<div className="flex items-center gap-2 mt-1">
+						{session.provider === 'claude-code' && session.model && (
+							<span className="text-[10px] font-mono text-text-dim shrink-0">
+								{shortModelLabel(session.model)}
+							</span>
+						)}
+						<p className="text-[13px] text-text-dim tracking-[-0.13px] truncate flex-1 min-w-0">
+							{summary}
+						</p>
+					</div>
 				</div>
 				<div className="flex items-center gap-1 shrink-0">
 					<button
@@ -977,6 +986,7 @@ function ChatDetailPane({
 				prompt: text,
 				claudeCodeSessionId: session.claudeCodeSessionId,
 				appendSystemPrompt: CC_HARNESS,
+				model: resolveCCModel(session.model),
 			})
 			return
 		}

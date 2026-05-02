@@ -59,6 +59,13 @@ import {
 } from '../state/error-navigation'
 import { ModelPickerDialog } from '../components/ModelPickerDialog'
 import {
+	CLAUDE_CODE_MODELS,
+	getClaudeCodeStatus,
+	getDefaultClaudeCodeModel,
+	setDefaultClaudeCodeModel,
+	type ClaudeCodeStatus,
+} from '../client/claude-code'
+import {
 	addDocServer,
 	clearDocServer,
 	getDocServer,
@@ -1233,6 +1240,146 @@ function LlmRoutingControls() {
 	)
 }
 
+// ── Claude Code ───────────────────────────────────────────────────────────────
+
+// Settings card for the server-hosted Claude Code integration. v1
+// surface area is intentionally small: server status (installed +
+// authenticated check) and the default model used when a session
+// doesn't override. Per-session overrides land via Session.model;
+// future polish lands the read-only-tools-list editor here too.
+function ClaudeCodeCard() {
+	const [expanded, setExpanded] = useState(false)
+	const [status, setStatus] = useState<ClaudeCodeStatus | null | 'loading'>('loading')
+	const [defaultModel, setDefaultModelState] = useState<string | undefined>(() => getDefaultClaudeCodeModel())
+
+	// Re-probe status whenever the card opens. Status can change between
+	// settings visits (server reinstall, claude login on the server box,
+	// etc.) so we don't cache.
+	useEffect(() => {
+		if (!expanded) return
+		let cancelled = false
+		setStatus('loading')
+		void (async () => {
+			const s = await getClaudeCodeStatus()
+			if (!cancelled) setStatus(s)
+		})()
+		return () => { cancelled = true }
+	}, [expanded])
+
+	const onPickModel = (id: string | undefined) => {
+		setDefaultModelState(id)
+		setDefaultClaudeCodeModel(id)
+	}
+
+	const usable = status && status !== 'loading' && status.installed && status.authenticated
+
+	return (
+		<Card>
+			<button
+				type="button"
+				onClick={() => setExpanded(!expanded)}
+				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
+				aria-expanded={expanded}
+			>
+				<div className="flex items-center gap-2">
+					<CardTitle title="Claude Code" />
+					{status && status !== 'loading' && (
+						<StatusDot connected={!!usable} />
+					)}
+				</div>
+				<CollapseChevron open={expanded} />
+			</button>
+			{expanded && (
+				<div className="flex flex-col gap-3 pt-2">
+					<div className="text-[12px] text-text-dim">
+						{status === 'loading' ? (
+							<span>Checking server…</span>
+						) : !status ? (
+							<span className="text-negative">No server connected.</span>
+						) : !status.installed ? (
+							<span className="text-negative">
+								SDK not installed. <span className="font-mono text-text-dim">npm i</span> in the server directory.
+							</span>
+						) : !status.authenticated ? (
+							<span className="text-negative">
+								No <span className="font-mono">~/.claude/projects</span> directory. Run <span className="font-mono">claude</span> once on the server.
+							</span>
+						) : (
+							<span className="text-positive">
+								SDK ready
+								{status.claudePath ? (
+									<span className="text-text-dim font-mono"> · {status.claudePath}</span>
+								) : null}
+							</span>
+						)}
+					</div>
+
+					<Divider />
+
+					<div className="flex flex-col gap-2">
+						<div className="text-[12px] text-text-dim">
+							Default model — sessions without an override use this.
+						</div>
+						<div className="flex flex-col gap-1.5">
+							<ModelRow
+								id={undefined}
+								label="Auto (SDK default)"
+								hint="Let Claude Code pick"
+								selected={!defaultModel}
+								onSelect={() => onPickModel(undefined)}
+							/>
+							{CLAUDE_CODE_MODELS.map((m) => (
+								<ModelRow
+									key={m.id}
+									id={m.id}
+									label={m.label}
+									hint={m.hint}
+									selected={defaultModel === m.id}
+									onSelect={() => onPickModel(m.id)}
+								/>
+							))}
+						</div>
+					</div>
+				</div>
+			)}
+		</Card>
+	)
+}
+
+function ModelRow({
+	id: _id,
+	label,
+	hint,
+	selected,
+	onSelect,
+}: {
+	id: string | undefined
+	label: string
+	hint: string
+	selected: boolean
+	onSelect: () => void
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onSelect}
+			className={`flex items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors ${
+				selected
+					? 'bg-surface-light border border-accent'
+					: 'border border-transparent hover:bg-surface-light'
+			}`}
+		>
+			<div className="min-w-0">
+				<div className="text-[13px] text-text">{label}</div>
+				<div className="text-[11px] text-text-dim">{hint}</div>
+			</div>
+			{selected && (
+				<IcStatusCheckmark width={14} height={14} className="text-accent shrink-0" />
+			)}
+		</button>
+	)
+}
+
 // ── Glasses layout ────────────────────────────────────────────────────────────
 
 const LAYOUT_REPUSH_DELAY_MS = 300
@@ -1752,6 +1899,7 @@ export function SettingsView({ bridgeReady }: { bridgeReady: boolean }) {
 		<div className="flex flex-col gap-3 p-4">
 			<NutshellServerCard />
 			<OpenRouterCard />
+			<ClaudeCodeCard />
 			<LayoutCard />
 			<HeadGesturesCard />
 			<DeveloperCard bridgeReady={bridgeReady} />

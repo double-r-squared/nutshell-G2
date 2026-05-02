@@ -111,4 +111,10 @@ export interface Session {
 	// CC session to drop into; never changes for that session's
 	// lifetime. Ignored for non-CC providers.
 	claudeCodeSessionId?: string
+	// Per-session model override for CC turns. When unset, falls
+	// back to the global default in Settings → Claude Code (or the
+	// SDK's own default when neither is set). Stored as the SDK's
+	// model id string ('claude-opus-4-7', 'claude-sonnet-4-6',
+	// 'claude-haiku-4-5-20251001'). Ignored for non-CC providers.
+	model?: string
 }

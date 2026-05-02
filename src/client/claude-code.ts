@@ -12,11 +12,70 @@
 
 import { encryptedFetch } from './crypto'
 import { getActiveServer } from './doc-session'
+import { getItem, setItem } from '../persistence'
+
+// Supported model ids the picker exposes. Pulled from the model-id
+// constants the SDK accepts on options.model. 'auto' is the implicit
+// default — when no per-session override and no global default are
+// set, the SDK picks (currently Sonnet at the time of writing).
+// Update this list when Anthropic ships new models.
+export interface ClaudeCodeModelChoice {
+	id: string
+	label: string
+	hint: string
+}
+
+export const CLAUDE_CODE_MODELS: ClaudeCodeModelChoice[] = [
+	{ id: 'claude-opus-4-7', label: 'Opus 4.7', hint: 'Smartest, slowest, most expensive' },
+	{ id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', hint: 'Balanced default for most work' },
+	{ id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', hint: 'Fast and cheap, less capable' },
+]
+
+// Short user-facing label for a model id (or empty when unrecognised).
+// Used by the session-card chip and Settings card to show "Sonnet 4.6"
+// instead of the full model id.
+export function shortModelLabel(modelId: string | undefined): string {
+	if (!modelId) return ''
+	const found = CLAUDE_CODE_MODELS.find((m) => m.id === modelId)
+	return found ? found.label : modelId
+}
+
+// Global default model preference. Per-session model overrides this;
+// undefined here means "let the SDK pick" (no model option sent). Lives
+// in bridge persistence so it survives a webview repackage.
+const DEFAULT_MODEL_KEY = 'nutshell:cc:default-model'
+
+export function getDefaultClaudeCodeModel(): string | undefined {
+	const raw = getItem(DEFAULT_MODEL_KEY)
+	if (!raw) return undefined
+	return raw
+}
+
+export function setDefaultClaudeCodeModel(value: string | undefined): void {
+	if (!value) {
+		setItem(DEFAULT_MODEL_KEY, '')
+		return
+	}
+	setItem(DEFAULT_MODEL_KEY, value)
+}
+
+// Convenience for the chat send path — picks the per-session model
+// when set, otherwise the global default, otherwise undefined (SDK
+// default). Caller shouldn't fall back further; the SDK has its own
+// default and we don't want to second-guess it.
+export function resolveCCModel(sessionModel: string | undefined): string | undefined {
+	return sessionModel || getDefaultClaudeCodeModel() || undefined
+}
 
 export interface ClaudeCodeStatus {
 	installed: boolean
 	hasProjectsDir: boolean
 	authenticated: boolean
+	// Path to the `claude` CLI the SDK will drive, or null if neither
+	// NUTSHELL_CLAUDE_PATH override nor `which claude` resolved one.
+	// Server side returns this on /claude-code/status (added in 0.11.1)
+	// for diagnostic display in Settings.
+	claudePath: string | null
 }
 
 export interface ClaudeCodeSessionMeta {
@@ -39,6 +98,7 @@ export async function getClaudeCodeStatus(): Promise<ClaudeCodeStatus | null> {
 			installed: !!body.installed,
 			hasProjectsDir: !!body.hasProjectsDir,
 			authenticated: !!body.authenticated,
+			claudePath: typeof body.claudePath === 'string' ? body.claudePath : null,
 		}
 	} catch {
 		return null
