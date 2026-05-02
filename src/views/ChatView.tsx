@@ -4,7 +4,12 @@ import {
 	Card,
 	ChatToolCall,
 	EmptyState,
+	Slider,
 } from 'even-toolkit/web'
+import {
+	IcGuideChevronDrillDown,
+	IcGuideChevronDrillUp,
+} from 'even-toolkit/web/icons/svg-icons'
 import {
 	IcChevronBack,
 	IcEditNew,
@@ -1829,15 +1834,22 @@ function KnobsRow({
 				aria-expanded={!collapsed}
 				aria-label="Toggle layout knobs"
 			>
-				<span className="text-[12px] tracking-[-0.12px]">
-					Layout · token rate
-				</span>
-				<span
-					className={`text-[10px] transition-transform ${collapsed ? '' : 'rotate-180'}`}
-					aria-hidden
-				>
-					▾
-				</span>
+				<span className="text-[12px] tracking-[-0.12px]">Layout</span>
+				{collapsed ? (
+					<IcGuideChevronDrillDown
+						width={18}
+						height={18}
+						className="text-text-dim"
+						aria-hidden
+					/>
+				) : (
+					<IcGuideChevronDrillUp
+						width={18}
+						height={18}
+						className="text-text-dim"
+						aria-hidden
+					/>
+				)}
 			</button>
 			{!collapsed && (
 				<div className="flex flex-col gap-1.5 px-4 pb-2">
@@ -1878,7 +1890,7 @@ function KnobsRow({
 						defaultLabel={CHARS_DEFAULT}
 					/>
 					<KnobSlider
-						label="token rate · per-session"
+						label="token rate"
 						value={tokenRate}
 						min={TOKEN_RATE_MIN_MS}
 						max={TOKEN_RATE_MAX_MS}
@@ -1963,7 +1975,7 @@ function KnobSlider({
 	max,
 	step,
 	onChange,
-	defaultLabel,
+	defaultLabel: _defaultLabel,
 	badge,
 }: {
 	label: string
@@ -1976,21 +1988,20 @@ function KnobSlider({
 	badge?: string
 }) {
 	return (
-		<label className="flex items-center gap-2">
+		<div className="flex items-center gap-2">
 			<span className="w-[80px] shrink-0 truncate">{label}</span>
-			<input
-				type="range"
-				min={min}
-				max={max}
-				step={step}
-				value={value}
-				onChange={(e) => onChange(Number(e.target.value))}
-				className="flex-1 accent-accent"
-				aria-label={`${label} (${min}-${max}, default ${defaultLabel})`}
-			/>
+			<div className="flex-1">
+				<Slider
+					value={value}
+					onChange={onChange}
+					min={min}
+					max={max}
+					step={step}
+				/>
+			</div>
 			<span className="w-[34px] text-right tabular-nums">
 				{badge ?? value}
 			</span>
-		</label>
+		</div>
 	)
 }
