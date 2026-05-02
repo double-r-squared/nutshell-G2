@@ -3372,16 +3372,13 @@ function formatChatCounter(input: string): string {
 	return `${len}/${STARTUP_TEXT_BYTES}`
 }
 
-// Shared label generator for the menu screen. Both pushMenu (the
-// renderer) and listLabelsForScreen (the gesture-event normalizer)
-// call this so the marker prefix stays in sync — mismatch breaks
-// normalizeListIndex's label-match path.
-function listLabelsForMenu(target: 'chat' | 'notes' | undefined): string[] {
-	const t = target ?? 'chat'
-	return [
-		t === 'chat' ? '> chat' : '  chat',
-		t === 'notes' ? '> notes' : '  notes',
-	]
+// Shared label generator for the menu screen. No selection marker —
+// the menu reads as two plain options ("chat" / "notes") with no
+// visible indication of which is currently focused. Selection state
+// still tracks internally via state.menuTarget so sysEvent CLICKs
+// (which don't carry idx) navigate to the right target.
+function listLabelsForMenu(_target: 'chat' | 'notes' | undefined): string[] {
+	return ['chat', 'notes']
 }
 
 function formatMenuTime(_batteryLevel: number | undefined): string {
