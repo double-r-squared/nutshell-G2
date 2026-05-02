@@ -15,11 +15,12 @@
 // painting on the glasses; switching providers mid-reply would break
 // the visible flow. Once a path is picked we ride it to done or error.
 
-import { getActiveServer } from './doc-session'
+import { getActiveServer, getLlmCapableServer } from './doc-session'
 import { getUseServerLlm, hasOpenRouterKey } from './server-llm'
 import { getApiKey, getOpenRouterModel } from './client'
 import { MissingApiKeyError, OpenRouterHttpError } from './errors'
 import { pushOpenRouterError } from '../state/openrouter-errors'
+import { getDefaultClaudeCodeModel } from './claude-code'
 import type { Session } from '../types'
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
@@ -37,6 +38,36 @@ export function isClaudeCodeSession(
 	session: Pick<Session, 'provider'> | null | undefined,
 ): boolean {
 	return session?.provider === 'claude-code'
+}
+
+// Pick the model id to display on a session card. Mirrors the
+// routing decision in pickProvider() above so the displayed model
+// matches what would actually run on the next prompt:
+//
+//   - CC session: per-session override → global default → undefined
+//     (let the SDK pick — no model id to display)
+//   - Auto session, useServerLlm + LLM-capable server connected:
+//     the Ollama model the server is running (from /health features)
+//   - Auto session, OpenRouter fallback: the configured OR model
+//
+// Returns undefined when no route is available (no server + no OR
+// key) — caller renders a neutral "no model" affordance. This is the
+// "currently configured" answer per the user spec; it can drift from
+// the model that actually ran a past turn (we don't track per-turn
+// model). Acceptable for v1 since most local-model use is QA.
+export function resolveSessionDisplayModel(
+	session: Pick<Session, 'provider' | 'model'> | null | undefined,
+): string | undefined {
+	if (!session) return undefined
+	if (session.provider === 'claude-code') {
+		return session.model || getDefaultClaudeCodeModel() || undefined
+	}
+	if (getUseServerLlm()) {
+		const llmServer = getLlmCapableServer()
+		if (llmServer && llmServer.model) return llmServer.model
+	}
+	if (hasOpenRouterKey()) return getOpenRouterModel()
+	return undefined
 }
 
 export interface StreamPromptOptions {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
 	Button,
 	Card,
+	ChatToolCall,
 	EmptyState,
 } from 'even-toolkit/web'
 import {
@@ -44,7 +45,8 @@ import {
 	type CCPermissionRequestPayload,
 	type CCChoiceRequestPayload,
 } from '../client/chat-ws'
-import { streamPrompt, isClaudeCodeSession } from '../client/llm-chat'
+import { streamPrompt, isClaudeCodeSession, resolveSessionDisplayModel } from '../client/llm-chat'
+import { providerFor } from '../client/model-colors'
 import {
 	fetchClaudeCodeTurns,
 	getClaudeCodeStatus,
@@ -402,8 +404,8 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 						title="New Claude Code session"
 						className="bg-[#D97757] text-white hover:bg-[#c46545] hover:text-white"
 					>
-						<ClaudeMark size={14} className="mr-1.5" />
-						New CC
+						<IcEditNew width={16} height={16} className="mr-1" />
+						New chat
 					</Button>
 					<Button variant="highlight" size="sm" onClick={onNew}>
 						<IcEditNew width={16} height={16} className="mr-1" />
@@ -620,10 +622,20 @@ function SortableSessionCard({
 		useSortable({ id: session.id })
 	const lastTurn = session.turns[session.turns.length - 1]
 	const summary = lastTurn?.reply || lastTurn?.prompt || 'No messages yet'
+	// Currently-configured model for the session — for CC sessions
+	// this is the per-session override or the global default, for
+	// auto sessions this is whichever route would currently fire
+	// (Ollama / OpenRouter). Drives both the displayed model label
+	// and the left-edge stripe color. Drift-tolerant: changes if the
+	// user flips routing settings without re-rendering. See
+	// resolveSessionDisplayModel for the decision tree.
+	const displayModel = resolveSessionDisplayModel(session)
+	const provider = providerFor(displayModel)
+	const stripeColor = displayModel ? provider.color : 'transparent'
 	return (
 		<Card
 			ref={setNodeRef}
-			className="shadow-md cursor-pointer"
+			className="shadow-md cursor-pointer relative overflow-hidden"
 			style={{
 				transform: CSS.Transform.toString(transform),
 				transition,
@@ -632,27 +644,32 @@ function SortableSessionCard({
 			}}
 			onClick={onOpen}
 		>
+			{/* Left-edge color stripe — provider's brand color, full bleed
+			    so it reads as an accent rail rather than a thin line.
+			    Replaces the inline petal badge we shipped earlier per the
+			    "color-only" provider treatment. */}
+			<div
+				className="absolute left-0 top-0 bottom-0 w-1"
+				style={{ backgroundColor: stripeColor }}
+				aria-hidden
+			/>
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 flex-1">
-					<h3 className="text-default-title text-text break-words flex items-center gap-2">
-						{session.provider === 'claude-code' && (
-							<span
-								className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0"
-								title={
-									session.claudeCodeSessionId
-										? `Claude Code · ${session.claudeCodeSessionId.slice(0, 8)}`
-										: 'Claude Code (fresh)'
-								}
-							>
-								<ClaudeMark size={12} />
-							</span>
-						)}
-						<span className="break-words min-w-0">{session.title}</span>
+					<h3 className="text-default-title text-text break-words">
+						{session.title}
 					</h3>
 					<div className="flex items-center gap-2 mt-1">
-						{session.provider === 'claude-code' && session.model && (
-							<span className="text-[10px] font-mono text-text-dim shrink-0">
-								{shortModelLabel(session.model)}
+						{displayModel && (
+							<span
+								className="text-[10px] font-mono shrink-0"
+								style={{ color: provider.color }}
+								title={
+									provider.label
+										? `${provider.label} · ${displayModel}`
+										: displayModel
+								}
+							>
+								{shortModelLabel(displayModel)}
 							</span>
 						)}
 						<p className="text-[13px] text-text-dim tracking-[-0.13px] truncate flex-1 min-w-0">
@@ -688,26 +705,6 @@ function SortableSessionCard({
 				</div>
 			</div>
 		</Card>
-	)
-}
-
-// Stylized 4-point sparkle inspired by the Claude / Anthropic mark.
-// Inline so there's no asset bundle; uses currentColor so the icon
-// inherits its host element's color (white inside the orange CC
-// button, orange when the host is neutral). 14px is the natural fit
-// next to size=sm Button labels; callers can override.
-function ClaudeMark({ size = 14, className }: { size?: number; className?: string }) {
-	return (
-		<svg
-			width={size}
-			height={size}
-			viewBox="0 0 24 24"
-			fill="currentColor"
-			aria-hidden="true"
-			className={className}
-		>
-			<path d="M12 1 L13.5 10.5 L23 12 L13.5 13.5 L12 23 L10.5 13.5 L1 12 L10.5 10.5 Z" />
-		</svg>
 	)
 }
 
@@ -1427,6 +1424,13 @@ function ChatHistoryView({
 		)
 	}
 
+	// Selected-turn left-flag color is the session's provider color
+	// (Anthropic orange for Claude Code, OpenAI green for GPT, etc.).
+	// resolveSessionDisplayModel + providerFor are the same lookup the
+	// SessionsListPane card uses, so the colors line up across surfaces.
+	const sessionModel = resolveSessionDisplayModel(session)
+	const sessionProvider = providerFor(sessionModel)
+	const flagColor = sessionModel ? sessionProvider.color : undefined
 	return (
 		<div
 			ref={containerRef}
@@ -1441,11 +1445,14 @@ function ChatHistoryView({
 							ref={(el) => { turnRefs.current[idx] = el }}
 							type="button"
 							onClick={() => onSelect(idx)}
-							className={`text-left rounded-[6px] px-3 py-2 transition-colors ${
+							className={`text-left rounded-[6px] px-3 py-2 transition-colors border-l-2 ${
 								active
-									? 'bg-surface-light border-l-2 border-accent'
-									: 'border-l-2 border-transparent hover:bg-surface-light'
+									? 'bg-surface-light'
+									: 'hover:bg-surface-light'
 							}`}
+							style={{
+								borderLeftColor: active && flagColor ? flagColor : 'transparent',
+							}}
 						>
 							<div className="text-text whitespace-pre-wrap break-words">
 								<span className="text-text-dim">&gt; </span>
@@ -1463,7 +1470,8 @@ function ChatHistoryView({
 				{pending ? (
 					<div
 						ref={pendingRef}
-						className="rounded-[6px] px-3 py-2 border-l-2 border-positive bg-surface-light"
+						className="rounded-[6px] px-3 py-2 border-l-2 bg-surface-light"
+						style={{ borderLeftColor: flagColor || 'var(--color-positive)' }}
 					>
 						<div className="text-text whitespace-pre-wrap break-words">
 							<span className="text-text-dim">&gt; </span>
@@ -1472,7 +1480,10 @@ function ChatHistoryView({
 						<ToolEventList events={pending.toolEvents} live />
 						<div className="mt-2 text-text whitespace-pre-wrap break-words">
 							{sanitize(pending.reply)}
-							<span className="ml-1 inline-block size-1.5 rounded-full bg-positive align-middle animate-pulse-dot" />
+							<span
+								className="ml-1 inline-block size-1.5 rounded-full align-middle animate-pulse-dot"
+								style={{ backgroundColor: flagColor || 'var(--color-positive)' }}
+							/>
 						</div>
 					</div>
 				) : null}
@@ -1489,6 +1500,18 @@ function ChatHistoryView({
 // what's already shown via the matched pair. `live` switches the
 // in-flight indicator on so the pending block animates while the
 // turn is still streaming.
+// Renders a turn's tool stream using the toolkit's ChatToolCall (with
+// expandable input/output and status indicator) instead of our
+// previous one-line-per-call approximation. Pairs tool-use with its
+// matching tool-result by toolUseId; the toolkit handles the rest of
+// the visual treatment so we stay cohesive with the rest of the
+// even-toolkit chat surfaces.
+//
+// `live` flips the pending in-flight tool-use to status='running'
+// (toolkit shows an animated indicator). Unmatched tool-use without
+// `live` falls back to 'running' too — happens for resumed sessions
+// where the JSONL parse hit an open tool but never the matching
+// result line. Better than rendering nothing.
 function ToolEventList({
 	events,
 	live = false,
@@ -1497,41 +1520,52 @@ function ToolEventList({
 	live?: boolean
 }) {
 	if (!events || events.length === 0) return null
-	const completedIds = new Set(
-		events
-			.filter((e): e is Extract<CCToolEvent, { kind: 'tool-result' }> => e.kind === 'tool-result')
-			.map((e) => e.toolUseId),
-	)
+	const resultsById = new Map<string, unknown>()
+	for (const e of events) {
+		if (e.kind === 'tool-result') resultsById.set(e.toolUseId, e.result)
+	}
 	const uses = events.filter((e): e is Extract<CCToolEvent, { kind: 'tool-use' }> => e.kind === 'tool-use')
 	if (uses.length === 0) return null
 	return (
-		<div className="mt-2 flex flex-col gap-0.5 text-[12px] text-text-dim font-mono">
+		<div className="mt-2 flex flex-col gap-1.5">
 			{uses.map((u) => {
-				const done = completedIds.has(u.toolUseId)
-				const summary = formatToolInputSummary(u.input)
+				const result = resultsById.get(u.toolUseId)
+				const hasResult = resultsById.has(u.toolUseId)
+				const status: 'running' | 'complete' | 'error' = hasResult
+					? 'complete'
+					: live
+					? 'running'
+					: 'running'
 				return (
-					<div key={u.toolUseId} className="flex items-start gap-1.5 truncate">
-						<span
-							className={`inline-block size-1.5 rounded-full mt-1.5 shrink-0 ${
-								done
-									? 'bg-positive'
-									: live
-									? 'bg-accent animate-pulse-dot'
-									: 'bg-text-muted'
-							}`}
-							aria-hidden
-						/>
-						<span className="truncate">
-							<span className="text-text">{u.toolName}</span>
-							{summary ? (
-								<span className="text-text-dim"> · {summary}</span>
-							) : null}
-						</span>
-					</div>
+					<ChatToolCall
+						key={u.toolUseId}
+						toolCall={{
+							name: u.toolName,
+							input: stringifyToolPayload(u.input),
+							output: hasResult ? stringifyToolPayload(result) : undefined,
+							status,
+						}}
+					/>
 				)
 			})}
 		</div>
 	)
+}
+
+// Coerce arbitrary tool inputs / outputs into the string shape
+// ChatToolCall expects. Strings pass through; objects get JSON-
+// stringified with indentation; everything else falls back to String().
+// Truncation is the toolkit's responsibility (it has its own internal
+// expand/collapse), so we don't slice here — only format.
+function stringifyToolPayload(payload: unknown): string {
+	if (payload == null) return ''
+	if (typeof payload === 'string') return payload
+	if (typeof payload === 'number' || typeof payload === 'boolean') return String(payload)
+	try {
+		return JSON.stringify(payload, null, 2)
+	} catch {
+		return String(payload)
+	}
 }
 
 // Phone-side permission overlay. Replaces the Sprint 2 window.confirm
@@ -1558,15 +1592,15 @@ function PermissionOverlay({
 	const summary = formatToolInputSummary(request.input)
 	return (
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
-			<Card className="w-full max-w-md flex flex-col gap-3">
-				<div className="flex items-center gap-2">
-					<span className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0">
-						<ClaudeMark size={12} />
-					</span>
-					<h3 className="text-default-title text-text">Allow tool?</h3>
-				</div>
+			<Card className="w-full max-w-md flex flex-col gap-3 relative overflow-hidden">
+				<div
+					className="absolute left-0 top-0 bottom-0 w-1"
+					style={{ backgroundColor: '#D97757' }}
+					aria-hidden
+				/>
+				<h3 className="text-default-title text-text">Allow tool?</h3>
 				<div className="text-[13px] text-text">
-					Claude wants to run <span className="font-mono text-accent">{request.toolName}</span>.
+					Claude wants to run <span className="font-mono" style={{ color: '#D97757' }}>{request.toolName}</span>.
 				</div>
 				{summary ? (
 					<pre className="text-[12px] text-text-dim font-mono bg-input-bg rounded-[6px] p-2 whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
@@ -1623,13 +1657,13 @@ function ChoiceOverlay({
 	}, [onChoose])
 	return (
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
-			<Card className="w-full max-w-md flex flex-col gap-3 max-h-[85vh]">
-				<div className="flex items-center gap-2">
-					<span className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0">
-						<ClaudeMark size={12} />
-					</span>
-					<h3 className="text-default-title text-text">Pick one</h3>
-				</div>
+			<Card className="w-full max-w-md flex flex-col gap-3 max-h-[85vh] relative overflow-hidden">
+				<div
+					className="absolute left-0 top-0 bottom-0 w-1"
+					style={{ backgroundColor: '#D97757' }}
+					aria-hidden
+				/>
+				<h3 className="text-default-title text-text">Pick one</h3>
 				<div className="text-[13px] text-text whitespace-pre-wrap break-words">
 					{request.question}
 				</div>
