@@ -674,24 +674,22 @@ function SortableSessionCard({
 			/>
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 flex-1">
-					<div className="flex items-center gap-2 min-w-0">
-						{modelLabel && (
-							<span
-								className="text-[10px] font-mono shrink-0"
-								style={{ color: provider.color }}
-								title={
-									provider.label
-										? `${provider.label} · ${displayModel || 'no model selected'}`
-										: displayModel || ''
-								}
-							>
-								{modelLabel}
-							</span>
-						)}
-						<h3 className="text-default-title text-text break-words min-w-0 flex-1">
-							{session.title}
-						</h3>
-					</div>
+					{modelLabel && (
+						<div
+							className="text-[10px] font-mono truncate"
+							style={{ color: provider.color }}
+							title={
+								provider.label
+									? `${provider.label} · ${displayModel || 'no model selected'}`
+									: displayModel || ''
+							}
+						>
+							{modelLabel}
+						</div>
+					)}
+					<h3 className="text-default-title text-text break-words mt-0.5">
+						{session.title}
+					</h3>
 					<p className="text-[13px] text-text-dim tracking-[-0.13px] mt-1 truncate">
 						{summary}
 					</p>
