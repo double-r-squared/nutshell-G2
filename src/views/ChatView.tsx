@@ -398,6 +398,7 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 						onClick={() => setShowCCPicker(true)}
 						aria-label="New Claude Code session"
 						title="New Claude Code session"
+						className="bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white hover:opacity-90"
 					>
 						<span className="mr-1 font-mono text-[11px]">cc</span>
 						New CC
@@ -634,7 +635,7 @@ function SortableSessionCard({
 					<h3 className="text-default-title text-text break-words flex items-center gap-2">
 						{session.provider === 'claude-code' && (
 							<span
-								className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0"
+								className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0"
 								title={
 									session.claudeCodeSessionId
 										? `Claude Code · ${session.claudeCodeSessionId.slice(0, 8)}`
@@ -1529,7 +1530,7 @@ function PermissionOverlay({
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
 			<Card className="w-full max-w-md flex flex-col gap-3">
 				<div className="flex items-center gap-2">
-					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0">
+					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0">
 						CC
 					</span>
 					<h3 className="text-default-title text-text">Allow tool?</h3>
@@ -1594,7 +1595,7 @@ function ChoiceOverlay({
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
 			<Card className="w-full max-w-md flex flex-col gap-3 max-h-[85vh]">
 				<div className="flex items-center gap-2">
-					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0">
+					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0">
 						CC
 					</span>
 					<h3 className="text-default-title text-text">Pick one</h3>
