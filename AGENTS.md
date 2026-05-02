@@ -213,9 +213,21 @@ Conventions below).
 │   │   ├── chat-ws.ts             # useChatKeys(sessionId) — WS lifecycle hook
 │   │   │                          #   for /chat/keys. Opens on chat-detail
 │   │   │                          #   mount, runs encrypted hello, ships
-│   │   │                          #   keystrokes (16 ms debounced), exposes
-│   │   │                          #   {connected, displayed, send}. Linear-
-│   │   │                          #   backoff reconnect.
+│   │   │                          #   keystrokes (16 ms debounced), drives
+│   │   │                          #   Ollama/OpenRouter prompts (sendPrompt)
+│   │   │                          #   AND Claude Code prompts (sendCCPrompt
+│   │   │                          #   + sendPermissionResponse +
+│   │   │                          #   sendChoiceResponse). Linear-backoff
+│   │   │                          #   reconnect.
+│   │   ├── claude-code.ts         # encrypted-fetch wrappers for /claude-code
+│   │   │                          #   /status and /sessions. Used by the
+│   │   │                          #   '+ New CC' picker in ChatView.
+│   │   ├── llm-chat.ts            # streamPrompt dispatcher (Ollama vs
+│   │   │                          #   OpenRouter) + isClaudeCodeSession()
+│   │   │                          #   helper. CC sessions bypass streamPrompt
+│   │   │                          #   and call sendCCPrompt directly because
+│   │   │                          #   tool-events don't fit the token-only
+│   │   │                          #   callback shape.
 │   │   ├── server-llm.ts          # "route LLM through server" toggle + helper
 │   │   └── prompts/               # LLM harnesses (text files)
 │   │

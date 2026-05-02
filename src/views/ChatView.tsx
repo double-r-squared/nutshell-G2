@@ -28,14 +28,30 @@ import type { ChatVerbosity, Session } from '../types'
 import {
 	appendTurn,
 	createSession,
+	isDefaultSessionTitle,
 	markSessionActive,
 	patchSession,
 	removeSession,
+	renameSession,
 	reorderSessions,
+	seedTurns,
 	useSessions,
 } from '../state/sessions'
-import { useChatKeys } from '../client/chat-ws'
-import { streamPrompt } from '../client/llm-chat'
+import {
+	useChatKeys,
+	type CCToolUsePayload,
+	type CCToolResultPayload,
+	type CCPermissionRequestPayload,
+	type CCChoiceRequestPayload,
+} from '../client/chat-ws'
+import { streamPrompt, isClaudeCodeSession } from '../client/llm-chat'
+import {
+	fetchClaudeCodeTurns,
+	getClaudeCodeStatus,
+	listClaudeCodeSessions,
+	type ClaudeCodeSessionMeta,
+	type ClaudeCodeStatus,
+} from '../client/claude-code'
 import {
 	CHAT_INPUT_HEIGHT_DEFAULT,
 	CHAT_INPUT_HEIGHT_MAX,
@@ -88,6 +104,23 @@ const VERBOSITY_PROMPTS: Record<ChatVerbosity, string> = {
 	long: `${CHAT_BASE} Be thorough. Cover reasoning, context, and edge cases. Aim for completeness over brevity.`,
 }
 
+// Claude Code system-prompt addendum. Sent as appendSystemPrompt on
+// every CC turn so the SDK's default agent-mode prompt stays intact
+// (tool use, planning, etc.) while we layer the HUD's plain-text
+// constraint on top. Tool calls and their results are unaffected —
+// only the model's spoken-to-the-user text needs to be ASCII so the
+// 999-byte text container can render it without clipping.
+const CC_HARNESS = [
+	'Your final text replies to the user are rendered on a heads-up display',
+	'with a 999-byte plain-text container.',
+	'Output plain ASCII only — no markdown headers, no bullet lists,',
+	'no code fences, no smart quotes, no em dashes.',
+	'Tool calls and tool results render separately and are unaffected;',
+	'only your text replies need to be plain.',
+	'If you need to show code, describe it inline.',
+	'Brevity helps; the display paginates long replies.',
+].join(' ')
+
 // Number of prior turns to carry into the harness as user/assistant
 // pairs. Skips turns with empty replies (in-flight or errored) so the
 // model doesn't see incomplete context.
@@ -130,6 +163,58 @@ function useShowCounter(): boolean {
 interface ChatMessage {
 	role: 'system' | 'user' | 'assistant'
 	content: string
+}
+
+// Best-effort one-line preview of a Claude Code tool input. Used in
+// the Sprint 2 permission confirm() — the full input may include
+// huge file contents (Edit) or long URLs, so we squash to ~120 chars.
+// Sprint 3's overlay renders a richer view; this only needs to be
+// readable in a native browser confirm dialog.
+function formatToolInputSummary(input: unknown): string {
+	if (input == null) return ''
+	if (typeof input === 'string') return clamp(input, 120)
+	if (typeof input !== 'object') return clamp(String(input), 120)
+	const obj = input as Record<string, unknown>
+	const keys = ['command', 'file_path', 'path', 'url', 'pattern', 'query']
+	for (const k of keys) {
+		const v = obj[k]
+		if (typeof v === 'string' && v.length > 0) return `${k}: ${clamp(v, 120)}`
+	}
+	try {
+		return clamp(JSON.stringify(obj), 120)
+	} catch {
+		return ''
+	}
+}
+
+function clamp(s: string, n: number): string {
+	return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+// Take a freshly-committed prompt and squeeze a session-title-shaped
+// string out of it: collapse whitespace, strip leading question marks
+// or quote marks so the row doesn't lead with punctuation, cap at the
+// session-card width budget, and don't end mid-word when we can avoid
+// it. Falls back to 'Session' when the prompt is empty or all
+// punctuation (defensive — onCommit guards against empty text but a
+// single-emoji prompt could slip through).
+const TITLE_MAX_CHARS = 36
+function deriveTitleFromPrompt(prompt: string): string {
+	const cleaned = prompt
+		.replace(/\s+/g, ' ')
+		.replace(/^[\s"'?!.,]+/, '')
+		.trim()
+	if (!cleaned) return 'Session'
+	if (cleaned.length <= TITLE_MAX_CHARS) return cleaned
+	// Try to break on the last whitespace before the cap so we don't
+	// chop a word in half; fall back to a hard slice if the prompt is
+	// one long word.
+	const slice = cleaned.slice(0, TITLE_MAX_CHARS)
+	const lastSpace = slice.lastIndexOf(' ')
+	if (lastSpace > TITLE_MAX_CHARS / 2) {
+		return `${slice.slice(0, lastSpace)}…`
+	}
+	return `${slice}…`
 }
 
 function buildHarness(session: Session, prompt: string): ChatMessage[] {
@@ -186,6 +271,7 @@ export function ChatView() {
 
 function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 	const sessions = useSessions()
+	const [showCCPicker, setShowCCPicker] = useState(false)
 
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -209,6 +295,26 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 		onOpen(session.id)
 	}, [onOpen])
 
+	// Picker callback — fires once the user picks an on-disk CC session
+	// or "Fresh thread". Creates a new Session row tagged with
+	// provider:'claude-code' and (for resumed picks) the session UUID
+	// so subsequent prompts on this row hit the same on-disk thread.
+	const onPickClaudeCode = useCallback(
+		(meta: ClaudeCodeSessionMeta | null) => {
+			setShowCCPicker(false)
+			const title = meta?.summary
+				? clamp(meta.summary, 60)
+				: 'Claude Code'
+			const session = createSession({
+				title,
+				provider: 'claude-code',
+				claudeCodeSessionId: meta?.sessionId,
+			})
+			onOpen(session.id)
+		},
+		[onOpen],
+	)
+
 	const onDelete = useCallback((id: string) => {
 		removeSession(id)
 	}, [])
@@ -227,11 +333,29 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 				<h2 className="text-large-title text-text">
 					Sessions <span className="text-text-dim">· {sessions.length}</span>
 				</h2>
-				<Button onClick={onNew} className="h-9">
-					<IcEditNew width={16} height={16} className="mr-1" />
-					New chat
-				</Button>
+				<div className="flex items-center gap-2">
+					<Button
+						onClick={() => setShowCCPicker(true)}
+						className="h-9"
+						aria-label="New Claude Code session"
+						title="New Claude Code session"
+					>
+						<span className="mr-1 font-mono text-[12px]">cc</span>
+						New CC
+					</Button>
+					<Button onClick={onNew} className="h-9">
+						<IcEditNew width={16} height={16} className="mr-1" />
+						New chat
+					</Button>
+				</div>
 			</div>
+
+			{showCCPicker && (
+				<ClaudeCodePicker
+					onPick={onPickClaudeCode}
+					onCancel={() => setShowCCPicker(false)}
+				/>
+			)}
 
 			{sessions.length === 0 ? (
 				<Card>
@@ -262,6 +386,157 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 			)}
 		</div>
 	)
+}
+
+// Modal listing on-disk Claude Code sessions for resume, plus a
+// "Fresh thread" option for starting a new CC session. Status badge
+// at the top surfaces install / auth state — when CC isn't usable
+// the picker still renders so the user gets a clear reason rather
+// than the button silently doing nothing. Both fetches go through
+// encryptedFetch (claude-code.ts) so the PSK envelope holds.
+function ClaudeCodePicker({
+	onPick,
+	onCancel,
+}: {
+	onPick: (meta: ClaudeCodeSessionMeta | null) => void
+	onCancel: () => void
+}) {
+	const [status, setStatus] = useState<ClaudeCodeStatus | null | 'loading'>('loading')
+	const [list, setList] = useState<ClaudeCodeSessionMeta[] | null | 'loading'>('loading')
+
+	useEffect(() => {
+		let cancelled = false
+		void (async () => {
+			const s = await getClaudeCodeStatus()
+			if (!cancelled) setStatus(s)
+			const l = await listClaudeCodeSessions()
+			if (!cancelled) setList(l)
+		})()
+		return () => { cancelled = true }
+	}, [])
+
+	const usable =
+		status && status !== 'loading' && status.installed && status.authenticated
+
+	return (
+		<div
+			className="fixed inset-0 z-40 bg-black/50 flex items-end sm:items-center justify-center p-3"
+			onClick={onCancel}
+		>
+			<Card
+				className="w-full max-w-md max-h-[85vh] overflow-hidden flex flex-col"
+				onClick={(e) => e.stopPropagation()}
+			>
+				<div className="flex items-center justify-between gap-3 px-1 pb-2 border-b border-border">
+					<h3 className="text-default-title text-text">Claude Code</h3>
+					<button
+						type="button"
+						onClick={onCancel}
+						className="text-[12px] text-text-dim hover:text-text"
+						aria-label="Close picker"
+					>
+						Cancel
+					</button>
+				</div>
+
+				<div className="px-1 py-2 text-[12px] text-text-dim border-b border-border">
+					{status === 'loading' ? (
+						<span>Checking server…</span>
+					) : !status ? (
+						<span className="text-negative">No server connected.</span>
+					) : !status.installed ? (
+						<span className="text-negative">
+							SDK not installed on the server. Run <span className="font-mono">npm i -g @anthropic-ai/claude-code</span> in the server directory.
+						</span>
+					) : !status.authenticated ? (
+						<span className="text-negative">
+							No <span className="font-mono">~/.claude/projects</span> directory found. Run <span className="font-mono">claude</span> once on the server to authenticate.
+						</span>
+					) : (
+						<span className="text-positive">Server ready.</span>
+					)}
+				</div>
+
+				<div className="flex-1 min-h-0 overflow-y-auto py-2">
+					<button
+						type="button"
+						disabled={!usable}
+						onClick={() => onPick(null)}
+						className={`w-full text-left rounded-[6px] px-3 py-2 mb-2 border ${
+							usable
+								? 'border-accent text-text hover:bg-surface-light'
+								: 'border-border text-text-muted cursor-not-allowed'
+						}`}
+					>
+						<div className="text-[13px]">Fresh thread</div>
+						<div className="text-[11px] text-text-dim">
+							Start a new Claude Code session.
+						</div>
+					</button>
+
+					<div className="text-[11px] text-text-dim px-1 pb-1 uppercase tracking-wide">
+						Resume an existing session
+					</div>
+
+					{list === 'loading' ? (
+						<div className="px-1 py-2 text-[12px] text-text-dim">Loading…</div>
+					) : !list ? (
+						<div className="px-1 py-2 text-[12px] text-negative">
+							Could not list sessions.
+						</div>
+					) : list.length === 0 ? (
+						<div className="px-1 py-2 text-[12px] text-text-dim">
+							No sessions on disk.
+						</div>
+					) : (
+						<div className="flex flex-col gap-1">
+							{list.map((meta) => (
+								<button
+									key={meta.sessionId}
+									type="button"
+									disabled={!usable}
+									onClick={() => onPick(meta)}
+									className={`text-left rounded-[6px] px-3 py-2 transition-colors ${
+										usable
+											? 'hover:bg-surface-light text-text'
+											: 'text-text-muted cursor-not-allowed'
+									}`}
+								>
+									<div className="text-[13px] truncate">
+										{meta.summary || '(no summary)'}
+									</div>
+									<div className="text-[11px] text-text-dim truncate">
+										<span className="font-mono">{meta.sessionId.slice(0, 8)}</span>
+										{meta.cwd ? ` · ${meta.cwd}` : ''}
+										{meta.mtime ? ` · ${formatRelativeTime(meta.mtime)}` : ''}
+									</div>
+								</button>
+							))}
+						</div>
+					)}
+				</div>
+			</Card>
+		</div>
+	)
+}
+
+// Compact relative-time string for picker rows ("2h ago", "3d ago").
+// Sessions on disk get pruned eventually, but old ones can linger so
+// the user has visibility into what's stale at a glance.
+function formatRelativeTime(ms: number): string {
+	const diff = Math.max(0, Date.now() - ms)
+	const sec = Math.floor(diff / 1000)
+	if (sec < 60) return 'just now'
+	const min = Math.floor(sec / 60)
+	if (min < 60) return `${min}m ago`
+	const hr = Math.floor(min / 60)
+	if (hr < 24) return `${hr}h ago`
+	const day = Math.floor(hr / 24)
+	if (day < 30) return `${day}d ago`
+	const mon = Math.floor(day / 30)
+	if (mon < 12) return `${mon}mo ago`
+	const yr = Math.floor(day / 365)
+	return `${yr}y ago`
 }
 
 function SortableSessionCard({
@@ -297,8 +572,20 @@ function SortableSessionCard({
 		>
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 flex-1">
-					<h3 className="text-default-title text-text break-words">
-						{session.title}
+					<h3 className="text-default-title text-text break-words flex items-center gap-2">
+						{session.provider === 'claude-code' && (
+							<span
+								className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0"
+								title={
+									session.claudeCodeSessionId
+										? `Claude Code · ${session.claudeCodeSessionId.slice(0, 8)}`
+										: 'Claude Code (fresh)'
+								}
+							>
+								CC
+							</span>
+						)}
+						<span className="break-words min-w-0">{session.title}</span>
 					</h3>
 					<p className="text-[13px] text-text-dim tracking-[-0.13px] mt-1 truncate">
 						{summary}
@@ -384,11 +671,21 @@ function ChatDetailPane({
 	// avoiding the "ghost topic" the user flagged. The stream container
 	// shows pending content during streaming; on done, we appendTurn
 	// and pending clears.
+	// Tool events captured during a Claude Code turn — kept on the
+	// pending object so they only live as long as the in-flight turn,
+	// then disappear once we appendTurn. Sprint 3's overlay layer
+	// reads from this; Sprint 2 just records them. Permission/choice
+	// requests are stored similarly so the UI can render an inline
+	// prompt while the SDK waits for the response.
+	type CCToolEvent =
+		| { kind: 'tool-use'; toolUseId: string; toolName: string; input: unknown }
+		| { kind: 'tool-result'; toolUseId: string; result: unknown }
 	const [pending, setPending] = useState<{
 		turnId: string
 		prompt: string
 		reply: string
 		errored?: boolean
+		toolEvents?: CCToolEvent[]
 	} | null>(null)
 	const pendingRef = useRef(pending)
 	useEffect(() => { pendingRef.current = pending }, [pending])
@@ -432,11 +729,111 @@ function ChatDetailPane({
 		setPending(null)
 		void glassesApp.clearBusy()
 	}, [session, glassesApp])
-	const { connected, displayed, send, sendPrompt } = useChatKeys(sessionId, {
+	// Claude Code callbacks. cc-text deltas feed onTokenCb (same shape
+	// as Ollama/OpenRouter tokens — partial reply text). cc-system and
+	// cc-done both carry the resolved claudeCodeSessionId; we patch the
+	// Session once if the field isn't set yet so subsequent prompts
+	// resume the same on-disk thread instead of starting fresh.
+	// Permission and choice requests fall back to native browser
+	// prompts in Sprint 2 — Sprint 3 swaps in real overlays.
+	const onCCSystemCb = useCallback((_turnId: string, claudeCodeSessionId: string) => {
+		if (!session) return
+		if (claudeCodeSessionId && !session.claudeCodeSessionId) {
+			patchSession(session.id, { claudeCodeSessionId })
+		}
+	}, [session])
+	const onCCTextCb = useCallback((turnId: string, delta: string) => {
+		onTokenCb(turnId, delta)
+	}, [onTokenCb])
+	const onCCToolUseCb = useCallback((turnId: string, payload: CCToolUsePayload) => {
+		setPending((p) => {
+			if (!p || p.turnId !== turnId) return p
+			const next: CCToolEvent = {
+				kind: 'tool-use',
+				toolUseId: payload.toolUseId,
+				toolName: payload.toolName,
+				input: payload.input,
+			}
+			return { ...p, toolEvents: [...(p.toolEvents ?? []), next] }
+		})
+	}, [])
+	const onCCToolResultCb = useCallback((turnId: string, payload: CCToolResultPayload) => {
+		setPending((p) => {
+			if (!p || p.turnId !== turnId) return p
+			const next: CCToolEvent = {
+				kind: 'tool-result',
+				toolUseId: payload.toolUseId,
+				result: payload.result,
+			}
+			return { ...p, toolEvents: [...(p.toolEvents ?? []), next] }
+		})
+	}, [])
+	// Sprint 2 placeholder UX. Sprint 3 replaces with overlays + glasses
+	// chat-permission / chat-choice screens. We keep the wire shape
+	// identical so the swap is purely a UI refactor.
+	const sendPermissionResponseRef = useRef<((requestId: string, decision: 'allow' | 'deny' | 'always-allow') => void) | null>(null)
+	const sendChoiceResponseRef = useRef<((requestId: string, choice: string) => void) | null>(null)
+	const onCCPermissionCb = useCallback((_turnId: string, payload: CCPermissionRequestPayload) => {
+		const send = sendPermissionResponseRef.current
+		if (!send) return
+		const summary = formatToolInputSummary(payload.input)
+		const message = summary
+			? `Allow Claude Code tool "${payload.toolName}"?\n\n${summary}\n\nOK = allow, Cancel = deny.`
+			: `Allow Claude Code tool "${payload.toolName}"?`
+		const allow = window.confirm(message)
+		send(payload.requestId, allow ? 'allow' : 'deny')
+	}, [])
+	const onCCChoiceCb = useCallback((_turnId: string, payload: CCChoiceRequestPayload) => {
+		const send = sendChoiceResponseRef.current
+		if (!send) return
+		if (payload.options.length === 0) {
+			send(payload.requestId, '')
+			return
+		}
+		const numbered = payload.options
+			.map((opt, idx) => `${idx + 1}. ${opt}`)
+			.join('\n')
+		const raw = window.prompt(
+			`${payload.question}\n\n${numbered}\n\nEnter the option number (or leave blank to cancel):`,
+			'1',
+		)
+		if (raw == null) {
+			send(payload.requestId, '')
+			return
+		}
+		const idx = Number.parseInt(raw.trim(), 10) - 1
+		if (Number.isInteger(idx) && idx >= 0 && idx < payload.options.length) {
+			send(payload.requestId, payload.options[idx])
+		} else {
+			send(payload.requestId, '')
+		}
+	}, [])
+	const onCCDoneCb = useCallback((turnId: string, claudeCodeSessionId: string) => {
+		if (session && claudeCodeSessionId && !session.claudeCodeSessionId) {
+			patchSession(session.id, { claudeCodeSessionId })
+		}
+		onDoneCb(turnId)
+	}, [session, onDoneCb])
+
+	const {
+		connected, displayed, send, sendPrompt,
+		sendCCPrompt, sendPermissionResponse, sendChoiceResponse,
+	} = useChatKeys(sessionId, {
 		onToken: onTokenCb,
 		onDone: onDoneCb,
 		onError: onErrorCb,
+		onCCSystem: onCCSystemCb,
+		onCCText: onCCTextCb,
+		onCCToolUse: onCCToolUseCb,
+		onCCToolResult: onCCToolResultCb,
+		onCCPermissionRequest: onCCPermissionCb,
+		onCCChoiceRequest: onCCChoiceCb,
+		onCCDone: onCCDoneCb,
 	})
+	useEffect(() => {
+		sendPermissionResponseRef.current = sendPermissionResponse
+		sendChoiceResponseRef.current = sendChoiceResponse
+	}, [sendPermissionResponse, sendChoiceResponse])
 
 	// Pre-truncated topic strings the glasses can render verbatim.
 	// Using getTopicChars so the user's overview-nav width budget
@@ -487,6 +884,18 @@ function ChatDetailPane({
 		setPending({ turnId, prompt: text, reply: '' })
 		setDraftText('')
 		send('')                                 // clear glasses input echo
+		// Auto-rename from first prompt. Only fires when the title is
+		// still the default ("Session" / "Session(N)") AND this is the
+		// first turn — otherwise we'd clobber the user's intent every
+		// time they hit a default-named session. Picker-created CC
+		// sessions get titled from the on-disk summary, so they
+		// usually skip this path.
+		if (
+			isDefaultSessionTitle(session.title) &&
+			session.turns.length === 0
+		) {
+			renameSession(session.id, deriveTitleFromPrompt(text))
+		}
 		// Sequential — pushChatExpanded sets state.screen, THEN setBusy's
 		// renderCurrent picks it up and rebuilds chat-expanded with the
 		// in-flight glyph on top. Doing both as concurrent voids let
@@ -496,6 +905,19 @@ function ChatDetailPane({
 			await glassesApp.enterChatExpanded()
 			await glassesApp.setBusy('openrouter')
 		})()
+		if (isClaudeCodeSession(session)) {
+			// Claude Code path — bypass streamPrompt (which is built for
+			// the Ollama/OpenRouter token shape). Tokens arrive via
+			// onCCText (mapped to onTokenCb) and tool/permission/choice
+			// events arrive via the cc-* callbacks already wired into
+			// useChatKeys above.
+			sendCCPrompt(turnId, {
+				prompt: text,
+				claudeCodeSessionId: session.claudeCodeSessionId,
+				appendSystemPrompt: CC_HARNESS,
+			})
+			return
+		}
 		streamPrompt({
 			sessionId: session.id,
 			turnId,
@@ -510,6 +932,7 @@ function ChatDetailPane({
 		session,
 		send,
 		sendPrompt,
+		sendCCPrompt,
 		glassesApp,
 		onTokenCb,
 		onDoneCb,
@@ -530,6 +953,35 @@ function ChatDetailPane({
 		glassesApp.setChatTopicChangeHandler((index) => setSelectedIdx(index))
 		return () => glassesApp.setChatTopicChangeHandler(null)
 	}, [glassesApp])
+
+	// On-disk turn import for resumed Claude Code sessions. When the
+	// user picks an existing CC session from the picker, we create a
+	// phone Session with provider:'claude-code' and the SDK
+	// claudeCodeSessionId — but turns:[] because the conversation
+	// history lives on the server's .jsonl, not on the phone. This
+	// effect runs once on first open of such a session, fetches the
+	// transcript, and seeds the turns. Subsequent opens skip the
+	// fetch (turns.length > 0). Failure is silent — the user just
+	// sees an empty pane and can keep prompting; nothing breaks.
+	const importedFor = useRef<string | null>(null)
+	useEffect(() => {
+		if (!session) return
+		if (!isClaudeCodeSession(session)) return
+		if (!session.claudeCodeSessionId) return
+		if (session.turns.length > 0) return
+		if (importedFor.current === session.id) return
+		importedFor.current = session.id
+		void (async () => {
+			const imported = await fetchClaudeCodeTurns(session.claudeCodeSessionId!)
+			if (!imported || imported.length === 0) return
+			seedTurns(session.id, imported.map((t) => ({
+				id: t.id,
+				prompt: t.prompt,
+				reply: t.reply,
+				createdAt: t.createdAt,
+			})))
+		})()
+	}, [session])
 
 	// Hand the glasses the right chat screen on mount + re-seed when
 	// session/turn count changes. Empty session → chat-prompt directly
@@ -671,9 +1123,10 @@ function ChatDetailPane({
 				>
 					<IcChevronBack width={18} height={18} />
 				</button>
-				<span className="text-default-title text-text truncate">
-					{session.title}
-				</span>
+				<EditableTitle
+					title={session.title}
+					onCommit={(next) => renameSession(session.id, next)}
+				/>
 			</div>
 
 			<KnobsRow glassesApp={glassesApp} session={session} />
@@ -743,6 +1196,69 @@ function ChatDetailPane({
 				<span className="shrink-0">Enter to send</span>
 			</div>
 		</div>
+	)
+}
+
+// Tap-to-edit title row used in the chat detail header. Clicking the
+// title flips it into a text input that auto-focuses and selects all
+// so a quick tap-and-type replaces the whole name. Enter or blur
+// commits via onCommit; Escape cancels and reverts. We deliberately
+// don't ship a "Save" button — the input feels like one step instead
+// of two, matching note-rename-by-tap-on-title in NotesView.
+function EditableTitle({
+	title,
+	onCommit,
+}: {
+	title: string
+	onCommit: (next: string) => void
+}) {
+	const [editing, setEditing] = useState(false)
+	const [draft, setDraft] = useState(title)
+	const inputRef = useRef<HTMLInputElement | null>(null)
+	useEffect(() => {
+		if (!editing) setDraft(title)
+	}, [title, editing])
+	useEffect(() => {
+		if (editing && inputRef.current) {
+			inputRef.current.focus()
+			inputRef.current.select()
+		}
+	}, [editing])
+	const commit = () => {
+		setEditing(false)
+		const cleaned = draft.trim()
+		if (cleaned && cleaned !== title) onCommit(cleaned)
+	}
+	if (editing) {
+		return (
+			<input
+				ref={inputRef}
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				onBlur={commit}
+				onKeyDown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault()
+						commit()
+					} else if (e.key === 'Escape') {
+						setEditing(false)
+						setDraft(title)
+					}
+				}}
+				className="text-default-title text-text bg-input-bg rounded-[4px] px-2 py-0.5 outline-none border border-accent flex-1 min-w-0"
+				aria-label="Session title"
+			/>
+		)
+	}
+	return (
+		<button
+			type="button"
+			onClick={() => setEditing(true)}
+			className="text-default-title text-text truncate text-left hover:text-accent transition-colors min-w-0 flex-1"
+			title="Tap to rename"
+		>
+			{title}
+		</button>
 	)
 }
 

@@ -63,6 +63,15 @@ export interface Turn {
 
 export type ChatVerbosity = 'short' | 'normal' | 'long'
 
+// Per-session provider — picks the routing path used when sending a
+// prompt. 'auto' (or undefined) defers to the global Settings → LLM
+// routing (server Ollama + OpenRouter fallback per existing rules).
+// 'claude-code' routes through the Claude Code subprocess on the
+// server via the prompt-claude-code WS frame; the session must
+// carry a claudeCodeSessionId so the SDK can resume the right
+// thread on disk.
+export type ChatProvider = 'auto' | 'claude-code'
+
 export interface Session {
 	id: string
 	title: string
@@ -80,4 +89,12 @@ export interface Session {
 	// with detail and reasoning. undefined → 'normal'. Tunable per
 	// session from the knobs strip.
 	verbosity?: ChatVerbosity
+	// Routing provider for this session's prompts. undefined → 'auto'.
+	provider?: ChatProvider
+	// When provider === 'claude-code', this is the on-disk Claude
+	// Code session UUID (~/.claude/projects/<hash>/<id>.jsonl) that
+	// the SDK resumes via --resume. Set once when the user picks a
+	// CC session to drop into; never changes for that session's
+	// lifetime. Ignored for non-CC providers.
+	claudeCodeSessionId?: string
 }

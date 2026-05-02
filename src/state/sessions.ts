@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Session, Turn } from '../types'
+import type { ChatProvider, Session, Turn } from '../types'
 import { getItem, setItem } from '../persistence'
 
 // Phone-only sessions store. Mirrors the Items singleton in store.ts
@@ -65,18 +65,36 @@ export function useSessions(): Session[] {
 	)
 }
 
-export function createSession(title?: string): Session {
+export interface CreateSessionOptions {
+	title?: string
+	provider?: ChatProvider
+	claudeCodeSessionId?: string
+}
+
+export function createSession(opts: CreateSessionOptions = {}): Session {
 	const now = Date.now()
 	const session: Session = {
 		id: `session-${now}-${Math.random().toString(36).slice(2, 8)}`,
-		title: title?.trim() || nextDefaultSessionTitle(),
+		title: opts.title?.trim() || nextDefaultSessionTitle(),
 		createdAt: now,
 		lastActiveAt: now,
 		turns: [],
 	}
+	if (opts.provider && opts.provider !== 'auto') session.provider = opts.provider
+	if (opts.claudeCodeSessionId) session.claudeCodeSessionId = opts.claudeCodeSessionId
 	const next = [session, ...load()]
 	save(next)
 	return session
+}
+
+// True when the title is the auto-assigned default ("Session",
+// "Session(1)", etc.) and therefore safe to overwrite via the auto-
+// rename-from-first-prompt path. Manual rename via renameSession()
+// breaks out of this pattern, so once the user has titled a session
+// we leave it alone.
+export function isDefaultSessionTitle(title: string): boolean {
+	if (title === 'Session') return true
+	return /^Session\(\d+\)$/.test(title)
 }
 
 // Pick the next free name in the "Session" / "Session(1)" / "Session(2)"
@@ -184,6 +202,27 @@ export function patchTurn(
 	next[sIdx] = updatedSession
 	save(next)
 	return updatedSession
+}
+
+// Replace the entire turn list on a session. Used by the Claude Code
+// import flow on first open of a resumed session — we read the
+// on-disk .jsonl on the server and drop the parsed turns straight
+// into the phone's Session. patchSession deliberately excludes
+// `turns` so callers go through this explicit helper instead, making
+// the bulk-write intent visible in code review.
+export function seedTurns(sessionId: string, turns: Turn[]): Session | null {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === sessionId)
+	if (idx < 0) return null
+	const updated: Session = {
+		...items[idx],
+		turns,
+		lastActiveAt: Date.now(),
+	}
+	const next = [...items]
+	next[idx] = updated
+	save(next)
+	return updated
 }
 
 // Update top-level fields on a session (title, tokenRateMs, etc.).

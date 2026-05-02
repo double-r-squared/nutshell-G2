@@ -20,10 +20,24 @@ import { getUseServerLlm, hasOpenRouterKey } from './server-llm'
 import { getApiKey, getOpenRouterModel } from './client'
 import { MissingApiKeyError, OpenRouterHttpError } from './errors'
 import { pushOpenRouterError } from '../state/openrouter-errors'
+import type { Session } from '../types'
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 
 export type ChatProvider = 'local' | 'openrouter'
+
+// Top-level routing: which streaming path does this session use? CC
+// sessions follow a separate path (sendCCPrompt + cc-* callbacks)
+// because the CC stream surfaces tool-use and permission events that
+// don't fit the token-only shape streamPrompt was built around. The
+// chat detail pane checks this before calling streamPrompt; if the
+// session is CC-flavored it bypasses streamPrompt entirely and drives
+// useChatKeys.sendCCPrompt directly.
+export function isClaudeCodeSession(
+	session: Pick<Session, 'provider'> | null | undefined,
+): boolean {
+	return session?.provider === 'claude-code'
+}
 
 export interface StreamPromptOptions {
 	sessionId: string
