@@ -24,7 +24,7 @@ import {
 	verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { Session } from '../types'
+import type { ChatVerbosity, Session } from '../types'
 import {
 	appendTurn,
 	createSession,
@@ -61,17 +61,22 @@ import {
 import { trunc, sanitize } from '../UI/text-utils'
 import { STARTUP_TEXT_BYTES } from '../UI/constants'
 
-// System prompt for the chat surface — derived from the constraints
-// in the existing ingest harnesses (short-form / reformat-note),
-// minus the JSON-output rules they need. Plain ASCII, no markdown,
-// terse-by-default with room to expand when the question requires it.
-const CHAT_SYSTEM_PROMPT = [
+// System prompts per verbosity level. All inherit the HUD constraints
+// from the existing ingest harnesses (plain ASCII, no markdown, no
+// lists, no code fences); they differ in length budget. Per-session
+// via session.verbosity; default 'normal'.
+const CHAT_BASE = [
 	'You are a wearable AR chat assistant rendered on a heads-up display.',
 	'Replies are plain ASCII text, no markdown, no lists, no code fences.',
-	'Aim to be concise — typical under 200 characters, hard cap 600. Use detail',
-	'only when the question requires it. Don\'t restate the question or preface',
-	'your answer. If asked for code, describe it in prose.',
+	'Don\'t restate the question or preface your answer. If asked for code,',
+	'describe it in prose.',
 ].join(' ')
+
+const VERBOSITY_PROMPTS: Record<ChatVerbosity, string> = {
+	short: `${CHAT_BASE} Keep replies to 1-2 sentences. Be terse — answer only what was asked.`,
+	normal: `${CHAT_BASE} Aim to be concise — typical under 200 characters, hard cap 600. Use detail only when the question requires it.`,
+	long: `${CHAT_BASE} Provide thorough detail — typical under 800 characters, hard cap 2000. Cover edge cases and reasoning when relevant.`,
+}
 
 // Number of prior turns to carry into the harness as user/assistant
 // pairs. Skips turns with empty replies (in-flight or errored) so the
@@ -85,13 +90,41 @@ const DEFAULT_TOKEN_RATE_MS = 100
 const TOKEN_RATE_MIN_MS = 0
 const TOKEN_RATE_MAX_MS = 500
 
+// Char-counter visibility — global pref, controls both the phone
+// textarea-corner overlay and the glasses 0/999 container. Toggleable
+// from the chat-detail knobs banner. Default on so first-time users
+// learn the limit; long-time users can hide once they've internalized it.
+const SHOW_COUNTER_KEY = 'nutshell:chat:show-counter'
+const showCounterListeners = new Set<() => void>()
+function getShowCounter(): boolean {
+	const raw = localStorage.getItem(SHOW_COUNTER_KEY)
+	if (raw == null) return true
+	return raw !== 'false'
+}
+function setShowCounter(value: boolean): void {
+	localStorage.setItem(SHOW_COUNTER_KEY, value ? 'true' : 'false')
+	for (const cb of showCounterListeners) cb()
+}
+// Hook so any component (textarea overlay + KnobsRow toggle) renders
+// from the same source of truth and rerenders together when flipped.
+function useShowCounter(): boolean {
+	const [v, setV] = useState(getShowCounter)
+	useEffect(() => {
+		const cb = () => setV(getShowCounter())
+		showCounterListeners.add(cb)
+		return () => { showCounterListeners.delete(cb) }
+	}, [])
+	return v
+}
+
 interface ChatMessage {
 	role: 'system' | 'user' | 'assistant'
 	content: string
 }
 
 function buildHarness(session: Session, prompt: string): ChatMessage[] {
-	const messages: ChatMessage[] = [{ role: 'system', content: CHAT_SYSTEM_PROMPT }]
+	const verbosity: ChatVerbosity = session.verbosity ?? 'normal'
+	const messages: ChatMessage[] = [{ role: 'system', content: VERBOSITY_PROMPTS[verbosity] }]
 	const recent = session.turns
 		.filter((t) => t.reply && t.reply.length > 0)
 		.slice(-HARNESS_HISTORY_TURNS)
@@ -605,6 +638,14 @@ function ChatDetailPane({
 	const charCount = draftText.length
 	const charLimit = STARTUP_TEXT_BYTES
 	const overLimit = charCount > charLimit
+	// Counter visibility — read once per render. Toggleable from the
+	// knobs banner; useShowCounter rerenders when the knob flips.
+	const showCounter = useShowCounter()
+	// Mirror the toggle to the glasses so its 0/999 container hides
+	// when the phone-side overlay does.
+	useEffect(() => {
+		glassesApp.setChatCounterEnabled(showCounter)
+	}, [glassesApp, showCounter])
 
 	return (
 		<div className="flex flex-col h-full">
@@ -632,32 +673,44 @@ function ChatDetailPane({
 			/>
 
 			<div className="shrink-0 p-3">
-				<textarea
-					value={draftText}
-					onChange={(e) => {
-						const text = e.target.value
-						setDraftText(text)
-						send(text)
-					}}
-					onFocus={() => {
-						// Surface the input region on glasses the moment the
-						// user touches the keyboard. No-op if glasses are
-						// already on chat-prompt; pushes there from chat-list
-						// or chat-expanded. Doesn't yank a user looking at a
-						// non-chat screen back into chat.
-						void glassesApp.ensureChatPrompt()
-					}}
-					onKeyDown={(e) => {
-						if (e.key === 'Enter' && !e.shiftKey) {
-							e.preventDefault()
-							onCommit()
-						}
-					}}
-					maxLength={charLimit}
-					placeholder="Type your message…"
-					rows={3}
-					className="w-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
-				/>
+				<div className="relative">
+					<textarea
+						value={draftText}
+						onChange={(e) => {
+							const text = e.target.value
+							setDraftText(text)
+							send(text)
+						}}
+						onFocus={() => {
+							// Surface the input region on glasses the moment the
+							// user touches the keyboard. No-op if glasses are
+							// already on chat-prompt; pushes there from chat-list
+							// or chat-expanded. Doesn't yank a user looking at a
+							// non-chat screen back into chat.
+							void glassesApp.ensureChatPrompt()
+						}}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' && !e.shiftKey) {
+								e.preventDefault()
+								onCommit()
+							}
+						}}
+						maxLength={charLimit}
+						placeholder="Type your message…"
+						rows={3}
+						className="w-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 pr-16 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
+					/>
+					{showCounter && charCount > 1 && (
+						<span
+							className={`absolute bottom-1.5 right-2 text-[10px] tabular-nums pointer-events-none ${
+								overLimit ? 'text-negative' : 'text-text-dim'
+							}`}
+							aria-label="Prompt character count"
+						>
+							{charCount}/{charLimit}
+						</span>
+					)}
+				</div>
 			</div>
 
 			<div className="flex items-center justify-between gap-2 px-4 py-2 border-t border-border text-[11px] text-text-dim">
@@ -674,15 +727,7 @@ function ChatDetailPane({
 							: 'WS disconnected'}
 					</span>
 				</div>
-				<div className="flex items-center gap-3 shrink-0">
-					<span
-						className={overLimit ? 'text-negative' : ''}
-						aria-label="Prompt character count"
-					>
-						{charCount}/{charLimit}
-					</span>
-					<span>Enter to send</span>
-				</div>
+				<span className="shrink-0">Enter to send</span>
 			</div>
 		</div>
 	)
@@ -955,9 +1000,72 @@ function KnobsRow({
 						defaultLabel={DEFAULT_TOKEN_RATE_MS}
 						badge={tokenRate === 0 ? 'async' : undefined}
 					/>
+					<VerbosityRow session={session} />
+					<CounterToggle />
 				</div>
 			)}
 		</div>
+	)
+}
+
+// Per-session verbosity selector — picks one of three system
+// prompts at send time. 'normal' is default; 'short' caps replies
+// at ~1-2 sentences for quick lookups; 'long' lifts the cap and
+// asks for detail/reasoning. Stored on the session itself, so each
+// chat keeps its own preference.
+function VerbosityRow({ session }: { session: Session }) {
+	const current: ChatVerbosity = session.verbosity ?? 'normal'
+	const set = (v: ChatVerbosity) => patchSession(session.id, { verbosity: v })
+	const levels: ChatVerbosity[] = ['short', 'normal', 'long']
+	return (
+		<label className="flex items-center gap-2">
+			<span className="w-[80px] shrink-0 truncate">verbosity</span>
+			<div className="flex-1 flex gap-1">
+				{levels.map((v) => (
+					<button
+						key={v}
+						type="button"
+						onClick={() => set(v)}
+						className={`flex-1 h-6 rounded-[4px] text-[11px] transition-colors ${
+							current === v
+								? 'bg-accent text-bg'
+								: 'bg-surface-lighter text-text-dim hover:text-text'
+						}`}
+					>
+						{v}
+					</button>
+				))}
+			</div>
+		</label>
+	)
+}
+
+// Char-counter visibility toggle. Same row shape as the sliders so
+// it sits visually with them. Reads/writes the global pref via
+// setShowCounter, which broadcasts to every useShowCounter listener
+// (the textarea overlay + this toggle's own state).
+function CounterToggle() {
+	const on = useShowCounter()
+	return (
+		<label className="flex items-center gap-2">
+			<span className="w-[80px] shrink-0 truncate">show counter</span>
+			<span className="flex-1" />
+			<button
+				type="button"
+				role="switch"
+				aria-checked={on}
+				onClick={() => setShowCounter(!on)}
+				className={`h-4 w-7 inline-flex items-center rounded-full transition-colors ${
+					on ? 'bg-accent' : 'bg-surface-lighter'
+				}`}
+			>
+				<span
+					className={`size-3 rounded-full bg-bg transition-transform ${
+						on ? 'translate-x-3.5' : 'translate-x-0.5'
+					}`}
+				/>
+			</button>
+		</label>
 	)
 }
 

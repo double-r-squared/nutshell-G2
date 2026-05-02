@@ -599,7 +599,7 @@ export class GlassesApp {
 		const inputTop = H - inputHeight
 		const streamText = truncBytes(this.state.chatStreamText ?? '', STARTUP_TEXT_BYTES)
 		const inputText = this.state.chatDisplayedInput ?? ''
-		const counterText = formatChatCounter(inputText)
+		const counterText = this.chatCounterEnabled ? formatChatCounter(inputText) : ''
 		// Show the cursor on the very first render too so the user
 		// always knows where they are; the tick takes over from here.
 		this.cursorVisible = true
@@ -1032,7 +1032,9 @@ export class GlassesApp {
 		const text = this.state.chatDisplayedInput ?? ''
 		const cursor = this.cursorVisible ? '|' : ' '
 		const content = text + cursor
-		const counter = formatChatCounter(text) || ' '
+		const counter = this.chatCounterEnabled
+			? (formatChatCounter(text) || ' ')
+			: ' '
 		try {
 			await Promise.all([
 				this.bridge.textContainerUpgrade(
@@ -1153,6 +1155,18 @@ export class GlassesApp {
 	private chatLeftHandler: (() => void) | null = null
 	setChatLeftHandler(h: (() => void) | null): void {
 		this.chatLeftHandler = h
+	}
+
+	// 0/999 counter visibility on chat-prompt. Toggleable from the
+	// phone's knobs banner; default true. When false, pushChatPrompt
+	// renders without the counter container and updateChatInput skips
+	// the counter upgrade.
+	private chatCounterEnabled = true
+	setChatCounterEnabled(enabled: boolean): void {
+		this.chatCounterEnabled = enabled
+		if (this.state.screen === 'chat-prompt') {
+			void this.pushChatPrompt().then(() => this.notify())
+		}
 	}
 
 	// Gesture handlers per screen.

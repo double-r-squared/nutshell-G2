@@ -61,6 +61,8 @@ export interface Turn {
 	createdAt: number
 }
 
+export type ChatVerbosity = 'short' | 'normal' | 'long'
+
 export interface Session {
 	id: string
 	title: string
@@ -72,4 +74,10 @@ export interface Session {
 	// buffered on the phone, glasses show a thinking indicator until
 	// done). Tunable from the chat detail knobs strip.
 	tokenRateMs?: number
+	// Reply length / structure preference. Picks one of three system
+	// prompts at send time — short = 1-2 sentence quick answers,
+	// normal = the default ~200/600 char cap, long = fuller responses
+	// with detail and reasoning. undefined → 'normal'. Tunable per
+	// session from the knobs strip.
+	verbosity?: ChatVerbosity
 }
