@@ -129,6 +129,7 @@ import { parseConnectPayload, scanQrFromCamera } from '../qr-scanner'
 import { installDebugConsole } from '../debug-console'
 import { runReconcile } from '../App'
 import { getAutoSync, peekServerLog, setAutoSync } from '../client/notes-sync'
+import { listServerFeatures, restartServer } from '../client/diagnostics'
 import { InfoPopover } from '../components/InfoPopover'
 import { BugReportCard } from '../components/BugReportCard'
 import {
@@ -1301,13 +1302,13 @@ function ClaudeCodeCard() {
 				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
 				aria-expanded={expanded}
 			>
-				<div className="flex items-center gap-2">
-					<CardTitle title="Claude Code" />
+				<CardTitle title="Claude Code" />
+				<div className="flex items-center gap-2 shrink-0">
 					{status && status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
+					<CollapseChevron open={expanded} />
 				</div>
-				<CollapseChevron open={expanded} />
 			</button>
 			{expanded && (
 				<div className="flex flex-col gap-3 pt-2">
@@ -1464,13 +1465,13 @@ function VoiceToTextCard() {
 				className="w-full flex items-center justify-between gap-3 px-1 py-1 text-left"
 				aria-expanded={expanded}
 			>
-				<div className="flex items-center gap-2">
-					<CardTitle title="Voice-to-text" />
+				<CardTitle title="Voice-to-text" />
+				<div className="flex items-center gap-2 shrink-0">
 					{status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
+					<CollapseChevron open={expanded} />
 				</div>
-				<CollapseChevron open={expanded} />
 			</button>
 			{expanded && (
 				<div className="flex flex-col gap-3 pt-2">
@@ -1869,6 +1870,7 @@ function LayoutCard() {
 
 function HeadGesturesCard() {
 	const { headGestures } = useAppCtx()
+	const [expanded, setExpanded] = useState(false)
 	const [up, setUp] = useState(() => headGestures.isLookUpEnabled())
 	const [down, setDown] = useState(() => headGestures.isLookDownEnabled())
 	const [calibrating, setCalibrating] = useState(false)
@@ -1939,9 +1941,9 @@ function HeadGesturesCard() {
 
 	return (
 		<Card>
-			<CardTitle
-				title="Head gestures"
-				action={
+			<div className="flex items-center justify-between mb-2">
+				<div className="flex items-center gap-1.5">
+					<span className="text-default-title text-text">Head gestures</span>
 					<InfoPopover title="Head gestures">
 						<p>
 							Tilt your head while reading a note to trigger actions
@@ -1978,40 +1980,52 @@ function HeadGesturesCard() {
 							second, and try again — usually clears on the second attempt.
 						</p>
 					</InfoPopover>
-				}
-			/>
-			<div className="flex flex-col gap-1">
-				<ListItem
-					leading={
-						<IcFeatHeadupAngle width={20} height={20} className="text-text-dim" />
-					}
-					title="Look up to Ask"
-					trailing={<Toggle checked={up} onChange={onUpChange} />}
-				/>
-				<ListItem
-					leading={
-						<IcFeatHeadupAngle
-							width={20}
-							height={20}
-							className="text-text-dim"
-							style={{ transform: 'scaleY(-1)' }}
+				</div>
+				<button
+					type="button"
+					onClick={() => setExpanded((v) => !v)}
+					aria-label={expanded ? 'Collapse' : 'Expand'}
+					className="size-7 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors"
+				>
+					<CollapseChevron open={expanded} />
+				</button>
+			</div>
+			{expanded && (
+				<>
+					<div className="flex flex-col gap-1">
+						<ListItem
+							leading={
+								<IcFeatHeadupAngle width={20} height={20} className="text-text-dim" />
+							}
+							title="Look up to Ask"
+							trailing={<Toggle checked={up} onChange={onUpChange} />}
 						/>
-					}
-					title="Look down for QA Bank"
-					trailing={<Toggle checked={down} onChange={onDownChange} />}
-				/>
-			</div>
-			<div className="flex items-center gap-3 mt-2">
-				<YellowButton onClick={onCalibrate} disabled={calibrating}>
-					<IcEditDisplayAdj width={16} height={16} />
-					<span>{calibrating ? 'Calibrating…' : 'Calibrate'}</span>
-				</YellowButton>
-				{calibrating && calibrationPrompt && (
-					<span className="text-[13px] text-text-dim tracking-[-0.13px] flex-1 leading-[36px]">
-						{calibrationPrompt}
-					</span>
-				)}
-			</div>
+						<ListItem
+							leading={
+								<IcFeatHeadupAngle
+									width={20}
+									height={20}
+									className="text-text-dim"
+									style={{ transform: 'scaleY(-1)' }}
+								/>
+							}
+							title="Look down for QA Bank"
+							trailing={<Toggle checked={down} onChange={onDownChange} />}
+						/>
+					</div>
+					<div className="flex items-center gap-3 mt-2">
+						<YellowButton onClick={onCalibrate} disabled={calibrating}>
+							<IcEditDisplayAdj width={16} height={16} />
+							<span>{calibrating ? 'Calibrating…' : 'Calibrate'}</span>
+						</YellowButton>
+						{calibrating && calibrationPrompt && (
+							<span className="text-[13px] text-text-dim tracking-[-0.13px] flex-1 leading-[36px]">
+								{calibrationPrompt}
+							</span>
+						)}
+					</div>
+				</>
+			)}
 		</Card>
 	)
 }
@@ -2038,7 +2052,14 @@ function describeCalibration(s: CalibrationState): string {
 	}
 }
 
-// ── Developer (collapsible top header + always-visible scrollable log) ───────
+// ── Debug (was: Developer) ───────────────────────────────────────────────────
+//
+// Per the unified-home spec: header is "Debug [i]" with a concise
+// info popup matching the Glasses Layout / Head Gestures pattern.
+// Glasses status moves into the top of the body. Diagnostic buttons
+// (srv / upd / list features / restart) live under the status row.
+// Console log + Clear stay at the bottom. All button output prints
+// to the same console area so the user has one place to read results.
 
 function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 	const logRef = useRef<HTMLDivElement | null>(null)
@@ -2048,9 +2069,9 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 
 	// installDebugConsole patches console.* to also write into a target
 	// container. We keep the patch up the moment the user opens the
-	// developer card so older entries flow into the log; if the card
-	// stays collapsed forever no harm done — the patched console still
-	// works, the log div is just hidden.
+	// debug card so older entries flow into the log; if the card stays
+	// collapsed forever no harm done — the patched console still works,
+	// the log div is just hidden.
 	useEffect(() => {
 		if (expanded && !installed.current && logRef.current) {
 			installDebugConsole(logRef.current, clearRef.current)
@@ -2059,18 +2080,12 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 	}, [expanded])
 
 	const onSync = useCallback(() => {
-		console.info('[developer] manual sync triggered')
+		console.info('[debug] manual sync triggered')
 		void runReconcile()
 	}, [])
 
-	// Quick diagnostic — peek the last non-empty line of either log
-	// from the server and dump it into the developer console panel.
-	// Output goes through the patched console so it lands in the same
-	// log view (alongside the local console output) and respects
-	// Clear. Useful for debugging "did the update apply?" / "is the
-	// server alive?" without SSHing in.
 	const onPeekLog = useCallback(async (kind: 'server' | 'updater') => {
-		console.info(`[developer] peek ${kind}.log`)
+		console.info(`[debug] peek ${kind}.log`)
 		const result = await peekServerLog(kind)
 		if (!result) {
 			console.warn(`[${kind}-log] no server connected or request failed`)
@@ -2083,69 +2098,98 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 		console.info(`[${kind}-log] ${result.line}`)
 	}, [])
 
+	const onListFeatures = useCallback(async () => {
+		console.info('[debug] listing /health.features')
+		const features = await listServerFeatures()
+		if (!features) {
+			console.warn('[features] no server connected or request failed')
+			return
+		}
+		console.info(`[features] ${JSON.stringify(features, null, 2)}`)
+	}, [])
+
+	const onRestart = useCallback(async () => {
+		console.info('[debug] requesting server restart')
+		const res = await restartServer()
+		if (res.ok) {
+			console.info('[restart] OK — server hot-restarting (brief WS disconnect)')
+		} else {
+			console.warn(`[restart] failed: ${res.reason ?? 'unknown'}`)
+		}
+	}, [])
+
 	return (
 		<Card>
-			<button
-				type="button"
-				onClick={() => setExpanded((v) => !v)}
-				className="w-full flex items-center justify-between gap-3 p-1 -m-1 rounded-[6px] hover:bg-surface-light transition-colors"
-			>
-				<div className="flex items-center gap-2">
-					<IcStatusGlasses width={20} height={20} className="text-text-dim" />
-					<span className="text-[15px] tracking-[-0.15px] text-text">
-						Glasses:{' '}
-						<span className={bridgeReady ? 'text-positive' : 'text-text-dim'}>
-							{bridgeReady ? 'Connected' : 'Connecting…'}
-						</span>
-					</span>
+			<div className="flex items-center justify-between mb-2">
+				<div className="flex items-center gap-1.5">
+					<span className="text-default-title text-text">Debug</span>
+					<InfoPopover title="Debug">
+						<p>
+							Diagnostic buttons that send signals to the server and dump the
+							results into the console below. Useful for "is the server alive?"
+							/ "what features are available?" / "did my update apply?"
+							without SSHing into the server.
+						</p>
+						<p>
+							<strong>srv</strong> · last non-empty line from server.log.
+						</p>
+						<p>
+							<strong>upd</strong> · last non-empty line from updater.log.
+						</p>
+						<p>
+							<strong>list</strong> · /health.features as JSON.
+						</p>
+						<p>
+							<strong>restart</strong> · POST /admin/restart — closes listeners
+							and re-listens on the same port. Brief WS disconnect; clients
+							auto-reconnect.
+						</p>
+						<p>
+							<strong>sync</strong> · forces a manual notes reconcile against
+							the connected server.
+						</p>
+					</InfoPopover>
 				</div>
-				<div className="flex items-center gap-1">
-					<button
-						type="button"
-						onClick={(e) => {
-							e.stopPropagation()
-							void onPeekLog('server')
-						}}
-						aria-label="Peek server log"
-						title="Peek server log"
-						className="px-2 h-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim text-[11px] font-mono"
-					>
-						srv
-					</button>
-					<button
-						type="button"
-						onClick={(e) => {
-							e.stopPropagation()
-							void onPeekLog('updater')
-						}}
-						aria-label="Peek updater log"
-						title="Peek updater log"
-						className="px-2 h-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim text-[11px] font-mono"
-					>
-						upd
-					</button>
-					<button
-						type="button"
-						onClick={(e) => {
-							e.stopPropagation()
-							onSync()
-						}}
-						aria-label="Sync"
-						title="Sync"
-						className="size-8 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors text-text-dim"
-					>
-						<IcEditRedo width={18} height={18} />
-					</button>
+				<button
+					type="button"
+					onClick={() => setExpanded((v) => !v)}
+					aria-label={expanded ? 'Collapse' : 'Expand'}
+					className="size-7 inline-flex items-center justify-center rounded-[6px] hover:bg-surface-light transition-colors"
+				>
 					<CollapseChevron open={expanded} />
-				</div>
-			</button>
+				</button>
+			</div>
 
 			{expanded && (
 				<>
+					{/* Glasses status row — moved here from the header per the
+					    unified-home spec. Status is purely informational; no
+					    interactive affordance. */}
+					<div className="flex items-center gap-2 mb-3">
+						<IcStatusGlasses width={20} height={20} className="text-text-dim" />
+						<span className="text-[13px] tracking-[-0.13px] text-text">
+							Glasses:{' '}
+							<span className={bridgeReady ? 'text-positive' : 'text-text-dim'}>
+								{bridgeReady ? 'Connected' : 'Connecting…'}
+							</span>
+						</span>
+					</div>
+
+					{/* Diagnostic buttons. Each prints its result to the console
+					    area below so the user has one place to read responses. */}
+					<div className="flex flex-wrap items-center gap-1.5 mb-3">
+						<DebugButton onClick={() => void onPeekLog('server')} title="Peek server log">srv</DebugButton>
+						<DebugButton onClick={() => void onPeekLog('updater')} title="Peek updater log">upd</DebugButton>
+						<DebugButton onClick={() => void onListFeatures()} title="List server features">list</DebugButton>
+						<DebugButton onClick={() => void onRestart()} title="Hot-restart server">restart</DebugButton>
+						<DebugButton onClick={onSync} title="Force notes sync">sync</DebugButton>
+					</div>
+
 					<Divider className="my-3" />
+
 					<div className="flex items-center justify-between mb-2">
 						<span className="text-[13px] text-text-dim tracking-[-0.13px]">
-							Connection log
+							Console
 						</span>
 						<button
 							ref={clearRef}
@@ -2164,6 +2208,28 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 				</>
 			)}
 		</Card>
+	)
+}
+
+function DebugButton({
+	onClick,
+	title,
+	children,
+}: {
+	onClick: () => void
+	title: string
+	children: React.ReactNode
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			aria-label={title}
+			title={title}
+			className="px-3 h-8 inline-flex items-center justify-center rounded-[6px] bg-surface-light text-text text-[11px] font-mono hover:bg-surface-lighter transition-colors"
+		>
+			{children}
+		</button>
 	)
 }
 
