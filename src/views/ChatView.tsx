@@ -61,21 +61,31 @@ import {
 import { trunc, sanitize } from '../UI/text-utils'
 import { STARTUP_TEXT_BYTES } from '../UI/constants'
 
-// System prompts per verbosity level. All inherit the HUD constraints
-// from the existing ingest harnesses (plain ASCII, no markdown, no
-// lists, no code fences); they differ in length budget. Per-session
-// via session.verbosity; default 'normal'.
+// System prompts per verbosity level. All three share the HUD's plain-
+// text constraint (no markdown / lists / code fences / smart
+// punctuation) — that's what makes the reply renderable on a 999-byte
+// container. They differ only in length guidance:
+//
+//   short  — 1-2 sentence terse replies for quick lookups
+//   normal — natural unconstrained replies, only plain-text restricted
+//            (closest to talking to Ollama via the CLI). chat-expanded
+//            paginates anything that overflows 999 bytes.
+//   long   — explicitly thorough, with reasoning + edge cases
+//
+// The earlier 'normal' was over-constraining things into 600-char
+// answers, which made replies feel shallow. The new default lets the
+// model breathe; pagination handles the display side.
 const CHAT_BASE = [
-	'You are a wearable AR chat assistant rendered on a heads-up display.',
-	'Replies are plain ASCII text, no markdown, no lists, no code fences.',
-	'Don\'t restate the question or preface your answer. If asked for code,',
-	'describe it in prose.',
+	'You are a chat assistant rendered on a heads-up display.',
+	'Output plain ASCII text only — no markdown, no lists, no code fences,',
+	'no smart quotes or em dashes. Don\'t restate the question or preface',
+	'your answer. If asked for code, describe it in prose.',
 ].join(' ')
 
 const VERBOSITY_PROMPTS: Record<ChatVerbosity, string> = {
 	short: `${CHAT_BASE} Keep replies to 1-2 sentences. Be terse — answer only what was asked.`,
-	normal: `${CHAT_BASE} Aim to be concise — typical under 200 characters, hard cap 600. Use detail only when the question requires it.`,
-	long: `${CHAT_BASE} Provide thorough detail — typical under 800 characters, hard cap 2000. Cover edge cases and reasoning when relevant.`,
+	normal: `${CHAT_BASE} Respond naturally at whatever length the question warrants; the display paginates long replies, so don't artificially compress.`,
+	long: `${CHAT_BASE} Be thorough. Cover reasoning, context, and edge cases. Aim for completeness over brevity.`,
 }
 
 // Number of prior turns to carry into the harness as user/assistant
