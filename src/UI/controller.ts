@@ -949,6 +949,19 @@ export class GlassesApp {
 		this.notify()
 	}
 
+	// Drop the input region and surface chat-expanded for the streaming
+	// reply. Phone's onCommit calls this after enter — same effect as
+	// double-tapping the chat-prompt input region on the glasses (which
+	// also routes here via handleChatPromptInput). No-op if already on
+	// chat-expanded or off the chat surface.
+	async enterChatExpanded(): Promise<void> {
+		const screen = this.state.screen
+		if (screen === 'chat-expanded') return
+		if (screen !== 'chat-prompt' && screen !== 'chat-list') return
+		await this.pushChatExpanded()
+		this.notify()
+	}
+
 	async setChatStream(streamText: string): Promise<void> {
 		this.state.chatStreamText = streamText
 		this.state.chatStreamPageIndex = 0

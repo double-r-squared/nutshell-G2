@@ -445,6 +445,11 @@ function ChatDetailPane({
 		setDraftText('')
 		send('')                                 // clear glasses input echo
 		void glassesApp.setBusy('openrouter')    // show in-flight glyph
+		// Drop the input region and surface chat-expanded for the
+		// streaming reply — same effect as double-tapping chat-prompt
+		// on the glasses. The user just sent; they want to read the
+		// response, not look at the input box that's now empty.
+		void glassesApp.enterChatExpanded()
 		streamPrompt({
 			sessionId: session.id,
 			turnId,
