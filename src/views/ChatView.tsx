@@ -24,7 +24,7 @@ import {
 	verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { ChatVerbosity, Session } from '../types'
+import type { CCToolEvent, ChatVerbosity, Session } from '../types'
 import {
 	appendTurn,
 	createSession,
@@ -189,6 +189,35 @@ function formatToolInputSummary(input: unknown): string {
 
 function clamp(s: string, n: number): string {
 	return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+// Narrow the unknown[] coming out of fetchClaudeCodeTurns into the
+// strict CCToolEvent union. We don't want the client's import API to
+// know about the union (keeps the wire layer agnostic), so narrowing
+// happens at the seedTurns boundary instead. Records that don't match
+// either shape are silently dropped.
+function narrowToolEvents(events: unknown[] | undefined): CCToolEvent[] | undefined {
+	if (!events || events.length === 0) return undefined
+	const out: CCToolEvent[] = []
+	for (const ev of events) {
+		if (!ev || typeof ev !== 'object') continue
+		const r = ev as Record<string, unknown>
+		if (r.kind === 'tool-use' && typeof r.toolUseId === 'string' && typeof r.toolName === 'string') {
+			out.push({
+				kind: 'tool-use',
+				toolUseId: r.toolUseId,
+				toolName: r.toolName,
+				input: r.input,
+			})
+		} else if (r.kind === 'tool-result' && typeof r.toolUseId === 'string') {
+			out.push({
+				kind: 'tool-result',
+				toolUseId: r.toolUseId,
+				result: r.result,
+			})
+		}
+	}
+	return out.length > 0 ? out : undefined
 }
 
 // Take a freshly-committed prompt and squeeze a session-title-shaped
@@ -671,15 +700,11 @@ function ChatDetailPane({
 	// avoiding the "ghost topic" the user flagged. The stream container
 	// shows pending content during streaming; on done, we appendTurn
 	// and pending clears.
-	// Tool events captured during a Claude Code turn — kept on the
-	// pending object so they only live as long as the in-flight turn,
-	// then disappear once we appendTurn. Sprint 3's overlay layer
-	// reads from this; Sprint 2 just records them. Permission/choice
-	// requests are stored similarly so the UI can render an inline
-	// prompt while the SDK waits for the response.
-	type CCToolEvent =
-		| { kind: 'tool-use'; toolUseId: string; toolName: string; input: unknown }
-		| { kind: 'tool-result'; toolUseId: string; result: unknown }
+	// Tool events captured during a Claude Code turn. Snapshot onto
+	// the committed Turn at done so resumed sessions can show the same
+	// stream they had during the live run. CCToolEvent now lives in
+	// types.ts so the persisted Turn shape and this in-flight pending
+	// shape share one definition.
 	const [pending, setPending] = useState<{
 		turnId: string
 		prompt: string
@@ -707,6 +732,7 @@ function ChatDetailPane({
 			prompt: p.prompt,
 			reply: p.reply,
 			createdAt: Date.now(),
+			toolEvents: p.toolEvents && p.toolEvents.length > 0 ? p.toolEvents : undefined,
 		})
 		setPending(null)
 		void glassesApp.clearBusy()
@@ -768,46 +794,31 @@ function ChatDetailPane({
 			return { ...p, toolEvents: [...(p.toolEvents ?? []), next] }
 		})
 	}, [])
-	// Sprint 2 placeholder UX. Sprint 3 replaces with overlays + glasses
-	// chat-permission / chat-choice screens. We keep the wire shape
-	// identical so the swap is purely a UI refactor.
-	const sendPermissionResponseRef = useRef<((requestId: string, decision: 'allow' | 'deny' | 'always-allow') => void) | null>(null)
-	const sendChoiceResponseRef = useRef<((requestId: string, choice: string) => void) | null>(null)
+	// Permission and choice overlay state. Stash the request payload
+	// when one arrives; the overlay component reads from this and
+	// renders. onDecide / onChoose clear the state and ship the
+	// response back through useChatKeys. Glasses-side chat-permission
+	// / chat-choice screens are pending a Sprint 4 follow-up — wire
+	// format is final, only the input surface differs.
+	const [pendingPermission, setPendingPermission] = useState<CCPermissionRequestPayload | null>(null)
+	const [pendingChoice, setPendingChoice] = useState<CCChoiceRequestPayload | null>(null)
 	const onCCPermissionCb = useCallback((_turnId: string, payload: CCPermissionRequestPayload) => {
-		const send = sendPermissionResponseRef.current
-		if (!send) return
-		const summary = formatToolInputSummary(payload.input)
-		const message = summary
-			? `Allow Claude Code tool "${payload.toolName}"?\n\n${summary}\n\nOK = allow, Cancel = deny.`
-			: `Allow Claude Code tool "${payload.toolName}"?`
-		const allow = window.confirm(message)
-		send(payload.requestId, allow ? 'allow' : 'deny')
+		setPendingPermission(payload)
 	}, [])
 	const onCCChoiceCb = useCallback((_turnId: string, payload: CCChoiceRequestPayload) => {
-		const send = sendChoiceResponseRef.current
-		if (!send) return
+		// Empty options = nothing for the user to pick. Auto-cancel so
+		// the SDK doesn't hang waiting on a malformed choice request.
 		if (payload.options.length === 0) {
-			send(payload.requestId, '')
+			sendChoiceResponseRef.current?.(payload.requestId, '')
 			return
 		}
-		const numbered = payload.options
-			.map((opt, idx) => `${idx + 1}. ${opt}`)
-			.join('\n')
-		const raw = window.prompt(
-			`${payload.question}\n\n${numbered}\n\nEnter the option number (or leave blank to cancel):`,
-			'1',
-		)
-		if (raw == null) {
-			send(payload.requestId, '')
-			return
-		}
-		const idx = Number.parseInt(raw.trim(), 10) - 1
-		if (Number.isInteger(idx) && idx >= 0 && idx < payload.options.length) {
-			send(payload.requestId, payload.options[idx])
-		} else {
-			send(payload.requestId, '')
-		}
+		setPendingChoice(payload)
 	}, [])
+	// Refs let onCCChoiceCb's auto-cancel above call sendChoiceResponse
+	// without re-creating the callback when the function identity
+	// changes. Same shape as the existing token / done refs.
+	const sendPermissionResponseRef = useRef<((requestId: string, decision: 'allow' | 'deny' | 'always-allow') => void) | null>(null)
+	const sendChoiceResponseRef = useRef<((requestId: string, choice: string) => void) | null>(null)
 	const onCCDoneCb = useCallback((turnId: string, claudeCodeSessionId: string) => {
 		if (session && claudeCodeSessionId && !session.claudeCodeSessionId) {
 			patchSession(session.id, { claudeCodeSessionId })
@@ -979,6 +990,7 @@ function ChatDetailPane({
 				prompt: t.prompt,
 				reply: t.reply,
 				createdAt: t.createdAt,
+				toolEvents: narrowToolEvents(t.toolEvents),
 			})))
 		})()
 	}, [session])
@@ -1195,6 +1207,25 @@ function ChatDetailPane({
 				</div>
 				<span className="shrink-0">Enter to send</span>
 			</div>
+
+			{pendingPermission && (
+				<PermissionOverlay
+					request={pendingPermission}
+					onDecide={(decision) => {
+						sendPermissionResponse(pendingPermission.requestId, decision)
+						setPendingPermission(null)
+					}}
+				/>
+			)}
+			{pendingChoice && (
+				<ChoiceOverlay
+					request={pendingChoice}
+					onChoose={(choice) => {
+						sendChoiceResponse(pendingChoice.requestId, choice)
+						setPendingChoice(null)
+					}}
+				/>
+			)}
 		</div>
 	)
 }
@@ -1283,7 +1314,12 @@ function ChatHistoryView({
 	session: Session
 	selectedIdx: number
 	onSelect: (idx: number) => void
-	pending: { turnId: string; prompt: string; reply: string } | null
+	pending: {
+		turnId: string
+		prompt: string
+		reply: string
+		toolEvents?: CCToolEvent[]
+	} | null
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null)
 	const turnRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -1354,6 +1390,7 @@ function ChatHistoryView({
 								<span className="text-text-dim">&gt; </span>
 								{sanitize(turn.prompt)}
 							</div>
+							<ToolEventList events={turn.toolEvents} />
 							{turn.reply ? (
 								<div className="mt-2 text-text whitespace-pre-wrap break-words">
 									{sanitize(turn.reply)}
@@ -1371,6 +1408,7 @@ function ChatHistoryView({
 							<span className="text-text-dim">&gt; </span>
 							{sanitize(pending.prompt)}
 						</div>
+						<ToolEventList events={pending.toolEvents} live />
 						<div className="mt-2 text-text whitespace-pre-wrap break-words">
 							{sanitize(pending.reply)}
 							<span className="ml-1 inline-block size-1.5 rounded-full bg-positive align-middle animate-pulse-dot" />
@@ -1378,6 +1416,182 @@ function ChatHistoryView({
 					</div>
 				) : null}
 			</div>
+		</div>
+	)
+}
+
+// Compact list of tool calls performed during a Claude Code turn.
+// One row per `tool-use`; results are matched by toolUseId and folded
+// in as a status indicator (✓ when the matching tool-result has
+// arrived, an in-flight pulse otherwise). Drops anything that isn't a
+// tool-use — tool-result events on their own would just duplicate
+// what's already shown via the matched pair. `live` switches the
+// in-flight indicator on so the pending block animates while the
+// turn is still streaming.
+function ToolEventList({
+	events,
+	live = false,
+}: {
+	events: CCToolEvent[] | undefined
+	live?: boolean
+}) {
+	if (!events || events.length === 0) return null
+	const completedIds = new Set(
+		events
+			.filter((e): e is Extract<CCToolEvent, { kind: 'tool-result' }> => e.kind === 'tool-result')
+			.map((e) => e.toolUseId),
+	)
+	const uses = events.filter((e): e is Extract<CCToolEvent, { kind: 'tool-use' }> => e.kind === 'tool-use')
+	if (uses.length === 0) return null
+	return (
+		<div className="mt-2 flex flex-col gap-0.5 text-[12px] text-text-dim font-mono">
+			{uses.map((u) => {
+				const done = completedIds.has(u.toolUseId)
+				const summary = formatToolInputSummary(u.input)
+				return (
+					<div key={u.toolUseId} className="flex items-start gap-1.5 truncate">
+						<span
+							className={`inline-block size-1.5 rounded-full mt-1.5 shrink-0 ${
+								done
+									? 'bg-positive'
+									: live
+									? 'bg-accent animate-pulse-dot'
+									: 'bg-text-muted'
+							}`}
+							aria-hidden
+						/>
+						<span className="truncate">
+							<span className="text-text">{u.toolName}</span>
+							{summary ? (
+								<span className="text-text-dim"> · {summary}</span>
+							) : null}
+						</span>
+					</div>
+				)
+			})}
+		</div>
+	)
+}
+
+// Phone-side permission overlay. Replaces the Sprint 2 window.confirm
+// placeholder. Three decisions: allow (this once), always-allow (rest
+// of session), deny. Tappable buttons rather than radio + submit so
+// the gesture is one tap from request to response. The card is
+// dismissable via Escape (treated as deny — same behaviour as the
+// previous window.confirm Cancel) so a user who doesn't want to pick
+// can keep working.
+function PermissionOverlay({
+	request,
+	onDecide,
+}: {
+	request: CCPermissionRequestPayload
+	onDecide: (decision: 'allow' | 'deny' | 'always-allow') => void
+}) {
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') onDecide('deny')
+		}
+		window.addEventListener('keydown', onKey)
+		return () => window.removeEventListener('keydown', onKey)
+	}, [onDecide])
+	const summary = formatToolInputSummary(request.input)
+	return (
+		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
+			<Card className="w-full max-w-md flex flex-col gap-3">
+				<div className="flex items-center gap-2">
+					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0">
+						CC
+					</span>
+					<h3 className="text-default-title text-text">Allow tool?</h3>
+				</div>
+				<div className="text-[13px] text-text">
+					Claude wants to run <span className="font-mono text-accent">{request.toolName}</span>.
+				</div>
+				{summary ? (
+					<pre className="text-[12px] text-text-dim font-mono bg-input-bg rounded-[6px] p-2 whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
+						{summary}
+					</pre>
+				) : null}
+				<div className="flex flex-col gap-2 mt-1">
+					<button
+						type="button"
+						onClick={() => onDecide('allow')}
+						className="h-9 rounded-[6px] bg-accent text-bg text-[13px] font-medium hover:opacity-90 transition-opacity"
+					>
+						Allow once
+					</button>
+					<button
+						type="button"
+						onClick={() => onDecide('always-allow')}
+						className="h-9 rounded-[6px] bg-surface-light text-text text-[13px] hover:bg-surface-lighter transition-colors"
+					>
+						Allow for this session
+					</button>
+					<button
+						type="button"
+						onClick={() => onDecide('deny')}
+						className="h-9 rounded-[6px] bg-surface-light text-negative text-[13px] hover:bg-negative-alpha transition-colors"
+					>
+						Deny
+					</button>
+				</div>
+			</Card>
+		</div>
+	)
+}
+
+// Phone-side choice overlay. Triggered by the SDK's
+// prompt_user_choice tool — Claude calls this when it needs the user
+// to pick from N predefined options. Tap any option to commit; the
+// dialog closes and the SDK gets the picked string back. Escape
+// cancels (sends empty string, which the server's tool handler
+// already treats as cancel).
+function ChoiceOverlay({
+	request,
+	onChoose,
+}: {
+	request: CCChoiceRequestPayload
+	onChoose: (choice: string) => void
+}) {
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') onChoose('')
+		}
+		window.addEventListener('keydown', onKey)
+		return () => window.removeEventListener('keydown', onKey)
+	}, [onChoose])
+	return (
+		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
+			<Card className="w-full max-w-md flex flex-col gap-3 max-h-[85vh]">
+				<div className="flex items-center gap-2">
+					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent text-bg shrink-0">
+						CC
+					</span>
+					<h3 className="text-default-title text-text">Pick one</h3>
+				</div>
+				<div className="text-[13px] text-text whitespace-pre-wrap break-words">
+					{request.question}
+				</div>
+				<div className="flex flex-col gap-1.5 mt-1 overflow-y-auto">
+					{request.options.map((opt, idx) => (
+						<button
+							key={`${idx}-${opt}`}
+							type="button"
+							onClick={() => onChoose(opt)}
+							className="h-auto min-h-9 rounded-[6px] bg-surface-light text-text text-[13px] text-left px-3 py-2 hover:bg-surface-lighter transition-colors whitespace-pre-wrap break-words"
+						>
+							{opt}
+						</button>
+					))}
+				</div>
+				<button
+					type="button"
+					onClick={() => onChoose('')}
+					className="h-9 rounded-[6px] text-text-dim text-[12px] hover:text-text transition-colors"
+				>
+					Cancel
+				</button>
+			</Card>
 		</div>
 	)
 }

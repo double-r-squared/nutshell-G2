@@ -54,11 +54,25 @@ export interface Item {
 // prompt + one assistant reply. v1's keystroke loop only produces
 // the user side — the reply field stays empty until the LLM hop lands.
 
+// Compact record of a Claude Code tool-use / tool-result pair.
+// Present on Turn only for CC sessions; live-stream events flow
+// through pending.toolEvents during the turn and snapshot here on
+// commit. Same shape comes back from the on-disk import (server's
+// /claude-code/turns endpoint), so resumed sessions show their full
+// tool history without re-running.
+export type CCToolEvent =
+	| { kind: 'tool-use'; toolUseId: string; toolName: string; input: unknown }
+	| { kind: 'tool-result'; toolUseId: string; result: unknown }
+
 export interface Turn {
 	id: string
 	prompt: string
 	reply: string
 	createdAt: number
+	// Tool stream attached to this turn (CC sessions only). Older
+	// sessions persisted before this field landed don't carry it;
+	// renderers tolerate undefined as "no tool data."
+	toolEvents?: CCToolEvent[]
 }
 
 export type ChatVerbosity = 'short' | 'normal' | 'long'
