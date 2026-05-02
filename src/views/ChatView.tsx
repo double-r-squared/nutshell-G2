@@ -367,28 +367,28 @@ export function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 	)
 
 	return (
-		<div className="flex flex-col gap-3 p-4">
-			<div className="flex items-center justify-between mt-1 px-1">
-				<h2 className="text-large-title text-text">
-					Sessions <span className="text-text-dim">· {sessions.length}</span>
-				</h2>
-				<div className="flex items-center gap-2">
-					<Button
-						variant="secondary"
-						size="sm"
-						onClick={() => setShowCCPicker(true)}
-						aria-label="New Claude Code session"
-						title="New Claude Code session"
-						className="bg-[#D97757] text-white hover:bg-[#c46545] hover:text-white"
-					>
-						<IcEditNew width={16} height={16} className="mr-1" />
-						New chat
-					</Button>
-					<Button variant="highlight" size="sm" onClick={onNew}>
-						<IcEditNew width={16} height={16} className="mr-1" />
-						New chat
-					</Button>
-				</div>
+		<div className="flex flex-col gap-3">
+			{/* New-chat actions stretch to fill the row 50/50. The Home
+			    page's "Sessions · N" section header sits above this and
+			    handles the title/count + collapse — no inner heading
+			    needed here. The orange variant creates a Claude Code
+			    session, the accent variant creates an auto-routed one. */}
+			<div className="flex items-center gap-2">
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={() => setShowCCPicker(true)}
+					aria-label="New Claude Code session"
+					title="New Claude Code session"
+					className="flex-1 bg-[#D97757] text-white hover:bg-[#c46545] hover:text-white"
+				>
+					<IcEditNew width={16} height={16} className="mr-1" />
+					New chat
+				</Button>
+				<Button variant="highlight" size="sm" onClick={onNew} className="flex-1">
+					<IcEditNew width={16} height={16} className="mr-1" />
+					New chat
+				</Button>
 			</div>
 
 			{showCCPicker && (

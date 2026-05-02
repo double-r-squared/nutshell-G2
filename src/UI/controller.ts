@@ -430,10 +430,17 @@ export class GlassesApp {
 		})
 		this.rendering = true
 		const status = formatMenuTime(this.state.batteryLevel)
+		// Time container shrinks to a centered ~200px strip — full-width
+		// + paddingLength=4 left-aligned the digits flush against the
+		// edge, which read awkwardly against the centered list below.
+		// Keeping the container narrow + xPosition-centered visually
+		// centers the time without depending on space-padding inside
+		// proportional fonts.
+		const TIME_W = 200
 		const time = new TextContainerProperty({
-			xPosition: 0,
+			xPosition: Math.floor((W - TIME_W) / 2),
 			yPosition: 0,
-			width: W,
+			width: TIME_W,
 			height: 40,
 			borderWidth: 0,
 			borderColor: 0,
@@ -586,7 +593,10 @@ export class GlassesApp {
 			yPosition: 0,
 			width: split - OVW_GAP,
 			height: H,
-			borderWidth: 1,
+			// Border dropped per the unified-home polish — the topic
+			// list reads cleaner without the box outline. The selected
+			// row's active-row marker provides enough visual structure.
+			borderWidth: 0,
 			borderColor: 8,
 			borderRadius: 12,
 			paddingLength: 4,
