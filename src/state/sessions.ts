@@ -200,7 +200,10 @@ export function patchTurn(
 	}
 	const next = [...items]
 	next[sIdx] = updatedSession
-	save(next)
+	// Sort after patching so live updates (e.g. CC streaming partials)
+	// bump the session toward the top of the list. appendTurn already
+	// sorts; this matches that behaviour for in-place patches.
+	save(sortByActive(next))
 	return updatedSession
 }
 

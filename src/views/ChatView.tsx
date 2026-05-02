@@ -299,47 +299,16 @@ function buildHarness(session: Session, prompt: string): ChatMessage[] {
 // chat detail screen exists only to capture typing: a textarea,
 // commit + back affordances, plus a small status row.
 
-type Pane = { kind: 'list' } | { kind: 'detail'; sessionId: string }
-
-export function ChatView() {
-	const { glassesApp } = useAppCtx()
-	const [pane, setPane] = useState<Pane>({ kind: 'list' })
-
-	// Glasses → phone unity. When the glasses leave the chat surface
-	// (chat-list double-tap → chat-sessions, or chat-sessions double-
-	// tap → menu), the controller fires chatLeftHandler. Phone closes
-	// any open chat detail pane in lockstep so what the user sees on
-	// the webview matches what's on the glasses.
-	useEffect(() => {
-		glassesApp.setChatLeftHandler(() => setPane({ kind: 'list' }))
-		return () => glassesApp.setChatLeftHandler(null)
-	}, [glassesApp])
-
-	// Glasses → phone session-picker sync. When the user clicks a
-	// session on the glasses chat-sessions screen, the phone opens the
-	// matching chat detail pane so what's on the webview tracks what
-	// the glasses just entered. Same shape as chatLeftHandler.
-	useEffect(() => {
-		glassesApp.setChatSessionPickedHandler((sessionId) => {
-			setPane({ kind: 'detail', sessionId })
-		})
-		return () => glassesApp.setChatSessionPickedHandler(null)
-	}, [glassesApp])
-
-	if (pane.kind === 'list') {
-		return <SessionsListPane onOpen={(id) => setPane({ kind: 'detail', sessionId: id })} />
-	}
-	return (
-		<ChatDetailPane
-			sessionId={pane.sessionId}
-			onBack={() => setPane({ kind: 'list' })}
-		/>
-	)
-}
-
 // ── Sessions list ─────────────────────────────────────────────────────────────
+//
+// SessionsListPane and ChatDetailPane used to be wrapped by a top-
+// level ChatView component that owned the list/detail pane state plus
+// the glasses chatLeftHandler / chatSessionPickedHandler unity wires.
+// HomeView now owns that orchestration so the sessions list can sit
+// inline in the unified home page; this file only exposes the two
+// reusable pieces.
 
-function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
+export function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 	const sessions = useSessions()
 	const [showCCPicker, setShowCCPicker] = useState(false)
 
@@ -752,7 +721,7 @@ function DragHandleIcon() {
 
 // ── Chat detail ───────────────────────────────────────────────────────────────
 
-function ChatDetailPane({
+export function ChatDetailPane({
 	sessionId,
 	onBack,
 }: {

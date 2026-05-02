@@ -299,6 +299,41 @@ export function getAllSessionStates(): DocSessionState[] {
 	}))
 }
 
+// Phone-driven project removal. POSTs /projects/unregister with the
+// project id; the server's WS broadcast (project-unregistered) echoes
+// back and the existing handler in this file removes the entry from
+// the local sessions cache, so the UI rerender comes for free. The
+// local fallback below covers cases where the WS round-trip drops or
+// the user is editing while disconnected.
+export async function unregisterProject(
+	serverId: string,
+	projectId: string,
+): Promise<{ ok: boolean; reason?: string }> {
+	const session = sessions.get(serverId)
+	if (!session) return { ok: false, reason: 'server not connected' }
+	const base = session.entry.url.replace(/\/$/, '')
+	try {
+		const res = await encryptedFetch(
+			`${base}/projects/unregister`,
+			session.entry.key,
+			{ id: projectId },
+		)
+		if (res.status !== 200) {
+			return { ok: false, reason: `server returned ${res.status}` }
+		}
+		// Optimistic local removal — WS echo will also do this but we
+		// don't want a stale UI if the echo never lands. notify(serverId)
+		// fans the change out through the same channel project-registered /
+		// project-unregistered events use.
+		session.projects.delete(projectId)
+		notify(serverId)
+		return { ok: true }
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		return { ok: false, reason: message }
+	}
+}
+
 // Flat list of every project across every connected server. Used by the glasses
 // home list to render one row per project.
 export function listAllProjects(): ProjectSummary[] {
