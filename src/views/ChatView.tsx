@@ -398,9 +398,9 @@ function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 						onClick={() => setShowCCPicker(true)}
 						aria-label="New Claude Code session"
 						title="New Claude Code session"
-						className="bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white hover:opacity-90"
+						className="bg-[#D97757] text-white hover:bg-[#c46545] hover:text-white"
 					>
-						<span className="mr-1 font-mono text-[11px]">cc</span>
+						<ClaudeMark size={14} className="mr-1.5" />
 						New CC
 					</Button>
 					<Button variant="highlight" size="sm" onClick={onNew}>
@@ -635,14 +635,14 @@ function SortableSessionCard({
 					<h3 className="text-default-title text-text break-words flex items-center gap-2">
 						{session.provider === 'claude-code' && (
 							<span
-								className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0"
+								className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0"
 								title={
 									session.claudeCodeSessionId
 										? `Claude Code · ${session.claudeCodeSessionId.slice(0, 8)}`
 										: 'Claude Code (fresh)'
 								}
 							>
-								CC
+								<ClaudeMark size={12} />
 							</span>
 						)}
 						<span className="break-words min-w-0">{session.title}</span>
@@ -679,6 +679,26 @@ function SortableSessionCard({
 				</div>
 			</div>
 		</Card>
+	)
+}
+
+// Stylized 4-point sparkle inspired by the Claude / Anthropic mark.
+// Inline so there's no asset bundle; uses currentColor so the icon
+// inherits its host element's color (white inside the orange CC
+// button, orange when the host is neutral). 14px is the natural fit
+// next to size=sm Button labels; callers can override.
+function ClaudeMark({ size = 14, className }: { size?: number; className?: string }) {
+	return (
+		<svg
+			width={size}
+			height={size}
+			viewBox="0 0 24 24"
+			fill="currentColor"
+			aria-hidden="true"
+			className={className}
+		>
+			<path d="M12 1 L13.5 10.5 L23 12 L13.5 13.5 L12 23 L10.5 13.5 L1 12 L10.5 10.5 Z" />
+		</svg>
 	)
 }
 
@@ -1530,8 +1550,8 @@ function PermissionOverlay({
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
 			<Card className="w-full max-w-md flex flex-col gap-3">
 				<div className="flex items-center gap-2">
-					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0">
-						CC
+					<span className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0">
+						<ClaudeMark size={12} />
 					</span>
 					<h3 className="text-default-title text-text">Allow tool?</h3>
 				</div>
@@ -1595,8 +1615,8 @@ function ChoiceOverlay({
 		<div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3">
 			<Card className="w-full max-w-md flex flex-col gap-3 max-h-[85vh]">
 				<div className="flex items-center gap-2">
-					<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gradient-to-br from-[#D97757] to-[#a04d2e] text-white shrink-0">
-						CC
+					<span className="inline-flex items-center justify-center px-1.5 py-1 rounded bg-[#D97757] text-white shrink-0">
+						<ClaudeMark size={12} />
 					</span>
 					<h3 className="text-default-title text-text">Pick one</h3>
 				</div>
