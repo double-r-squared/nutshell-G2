@@ -138,26 +138,6 @@ import {
 	type ImuSample,
 } from '../UI/head-gestures'
 
-// Local title row used by every settings card. Replaces the toolkit's
-// SectionHeader (which adds 24 px top margin we don't want here) so each
-// card starts flush at the top.
-function CardTitle({
-	title,
-	action,
-	className = '',
-}: {
-	title: string
-	action?: React.ReactNode
-	className?: string
-}) {
-	return (
-		<div className={`flex items-center justify-between mb-2 ${className}`}>
-			<span className="text-default-title text-text">{title}</span>
-			{action}
-		</div>
-	)
-}
-
 // Chevron used by the collapsible cards. Rotates 180° based on `open`.
 // `text-text` (full foreground contrast) rather than `text-text-dim` so
 // the icon stays clearly visible against `--color-surface` in both light
@@ -1273,13 +1253,11 @@ function ClaudeCodeCard() {
 	const [status, setStatus] = useState<ClaudeCodeStatus | null | 'loading'>('loading')
 	const [defaultModel, setDefaultModelState] = useState<string | undefined>(() => getDefaultClaudeCodeModel())
 
-	// Re-probe status whenever the card opens. Status can change between
-	// settings visits (server reinstall, claude login on the server box,
-	// etc.) so we don't cache.
+	// Probe on mount so the header status dot is accurate even before
+	// the user opens the card; re-probe on each expand so opening it
+	// after a server reinstall shows fresh state.
 	useEffect(() => {
-		if (!expanded) return
 		let cancelled = false
-		setStatus('loading')
 		void (async () => {
 			const s = await getClaudeCodeStatus()
 			if (!cancelled) setStatus(s)
@@ -1306,7 +1284,7 @@ function ClaudeCodeCard() {
 					{status && status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
-					<CardTitle title="Claude Code" />
+					<span className="text-default-title text-text">Claude Code</span>
 				</div>
 				<CollapseChevron open={expanded} />
 			</button>
@@ -1421,10 +1399,11 @@ function VoiceToTextCard() {
 	const [vadSilence, setVadSilenceState] = useState<number>(() => getVadSilenceMs())
 	const [autoSend, setAutoSendState] = useState<boolean>(() => getAutoSendOnPause())
 
+	// Probe on mount so the header dot reflects server state without
+	// needing to expand the card first; re-probe on each expand for
+	// freshness if the user reinstalled the server in between.
 	useEffect(() => {
-		if (!expanded) return
 		let cancelled = false
-		setStatus('loading')
 		void (async () => {
 			const s = await getTranscribeStatus()
 			if (!cancelled) setStatus(s)
@@ -1469,7 +1448,7 @@ function VoiceToTextCard() {
 					{status !== 'loading' && (
 						<StatusDot connected={!!usable} />
 					)}
-					<CardTitle title="Voice-to-text" />
+					<span className="text-default-title text-text">Voice-to-text</span>
 				</div>
 				<CollapseChevron open={expanded} />
 			</button>
