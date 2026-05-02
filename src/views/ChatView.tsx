@@ -14,6 +14,7 @@ import {
 	IcChevronBack,
 	IcEditNew,
 	IcEditTrash,
+	IcFeatPhoneVoiceInput,
 } from 'even-toolkit/web/icons/svg-icons'
 import { useAppCtx } from '../state/AppContext'
 import {
@@ -61,6 +62,8 @@ import {
 	type ClaudeCodeSessionMeta,
 	type ClaudeCodeStatus,
 } from '../client/claude-code'
+import { useNutshellSTT } from '../client/transcribe'
+import { getVadSilenceMs, getWhisperModel } from '../client/transcribe-settings'
 import {
 	CHAT_INPUT_HEIGHT_DEFAULT,
 	CHAT_INPUT_HEIGHT_MAX,
@@ -953,6 +956,58 @@ function ChatDetailPane({
 		}
 	}, [glassesApp])
 
+	// ── STT (voice-to-text) ─────────────────────────────────────────────
+	//
+	// Always-mounted hook — useSTT only opens the WS / mic when start()
+	// is called, so no resources are spent when the user has STT mode
+	// off for this session. interimTranscript flows into draftText
+	// while listening so the existing keystroke pipeline pushes live
+	// partials to the glasses chat-prompt input region. Final transcript
+	// replaces draftText when the daemon emits final.
+	const stt = useNutshellSTT({
+		model: getWhisperModel(),
+		language: null,
+		// VAD pause is glasses-side gesture-driven for v1; the toolkit
+		// hook doesn't expose VAD config directly. Settings card stores
+		// the threshold for batch E (glasses controller wiring).
+	})
+	const isSttMode = session?.inputMode === 'stt'
+	useEffect(() => {
+		if (!isSttMode) return
+		if (stt.state === 'listening' && stt.interimTranscript) {
+			setDraftText(stt.interimTranscript)
+		}
+	}, [isSttMode, stt.state, stt.interimTranscript])
+	useEffect(() => {
+		if (!isSttMode) return
+		// Final transcript landed (state moves to 'idle' after the
+		// daemon emits final). Replace draft so the user reviews + can
+		// commit with Enter / single-tap.
+		if (stt.transcript) {
+			setDraftText(stt.transcript)
+		}
+	}, [isSttMode, stt.transcript])
+
+	const onToggleSttRecording = useCallback(() => {
+		if (stt.state === 'listening') {
+			stt.stop()
+			return
+		}
+		if (stt.state === 'connecting') return
+		// Either idle or paused — clear any prior transcript and start
+		// fresh. Idempotent: if a previous session left state in error,
+		// reset clears it before start().
+		stt.reset()
+		setDraftText('')
+		void stt.start()
+	}, [stt])
+
+	// VAD silence threshold — read once at hook-mount; re-read when the
+	// user changes the slider in Settings doesn't apply mid-session.
+	// Documented limitation; live-update is a Sprint 5+ polish item.
+	const _vadSilenceMs = useRef(getVadSilenceMs())
+	void _vadSilenceMs
+
 	// Pre-truncated topic strings the glasses can render verbatim.
 	// Using getTopicChars so the user's overview-nav width budget
 	// applies here too — same proportional-font cap.
@@ -1282,10 +1337,46 @@ function ChatDetailPane({
 							}
 						}}
 						maxLength={charLimit}
-						placeholder="Type your message…"
+						placeholder={
+							isSttMode
+								? stt.state === 'listening'
+									? 'Listening… (tap mic to pause)'
+									: 'Tap the mic to dictate'
+								: 'Type your message…'
+						}
 						rows={3}
-						className="w-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 pr-16 text-[14px] outline-none border border-transparent focus:border-accent transition-colors"
+						className={`w-full resize-none bg-input-bg text-text rounded-[6px] px-3 py-2 pr-16 text-[14px] outline-none border transition-colors ${
+							stt.state === 'listening'
+								? 'border-[#D97757]'
+								: 'border-transparent focus:border-accent'
+						} ${isSttMode ? 'pl-12' : ''}`}
 					/>
+					{isSttMode && (
+						<button
+							type="button"
+							onClick={onToggleSttRecording}
+							disabled={stt.state === 'connecting'}
+							aria-label={stt.state === 'listening' ? 'Pause recording' : 'Start recording'}
+							title={
+								stt.state === 'connecting'
+									? 'Connecting…'
+									: stt.state === 'listening'
+									? 'Tap to pause'
+									: 'Tap to dictate'
+							}
+							className={`absolute top-2 left-2 inline-flex items-center justify-center size-8 rounded-full transition-colors ${
+								stt.state === 'listening'
+									? 'bg-[#D97757] text-white animate-pulse'
+									: stt.state === 'connecting'
+									? 'bg-surface-light text-text-dim'
+									: stt.state === 'error'
+									? 'bg-negative-alpha text-negative'
+									: 'bg-surface-light text-text hover:bg-surface-lighter'
+							}`}
+						>
+							<IcFeatPhoneVoiceInput width={16} height={16} />
+						</button>
+					)}
 					{showCounter && charCount > 1 && (
 						<span
 							className={`absolute bottom-1.5 right-2 text-[10px] tabular-nums pointer-events-none ${
@@ -1297,6 +1388,11 @@ function ChatDetailPane({
 						</span>
 					)}
 				</div>
+				{isSttMode && stt.error && (
+					<div className="mt-1.5 text-[11px] text-negative">
+						{stt.error.message}
+					</div>
+				)}
 			</div>
 
 			<div className="flex items-center justify-between gap-2 px-4 py-2 border-t border-border text-[11px] text-text-dim">
@@ -1905,6 +2001,7 @@ function KnobsRow({
 					/>
 					<VerbosityRow session={session} />
 					<CounterToggle />
+					<InputModeToggle session={session} />
 				</div>
 			)}
 		</div>
@@ -1947,6 +2044,39 @@ function VerbosityRow({ session }: { session: Session }) {
 // it sits visually with them. Reads/writes the global pref via
 // setShowCounter, which broadcasts to every useShowCounter listener
 // (the textarea overlay + this toggle's own state).
+// Per-session input-mode toggle — text typing vs STT dictation.
+// Saved on the Session itself so each chat keeps its own preference.
+// Default 'text'. Affects which input surface is shown on the chat
+// detail (mic button visible when on) and which gesture mapping the
+// glasses chat-prompt uses (handled in batch E on the controller).
+function InputModeToggle({ session }: { session: Session }) {
+	const on = session.inputMode === 'stt'
+	const toggle = () => {
+		patchSession(session.id, { inputMode: on ? 'text' : 'stt' })
+	}
+	return (
+		<label className="flex items-center gap-2">
+			<span className="w-[80px] shrink-0 truncate">voice input</span>
+			<span className="flex-1" />
+			<button
+				type="button"
+				role="switch"
+				aria-checked={on}
+				onClick={toggle}
+				className={`h-4 w-7 inline-flex items-center rounded-full transition-colors ${
+					on ? 'bg-[#D97757]' : 'bg-surface-lighter'
+				}`}
+			>
+				<span
+					className={`size-3 rounded-full bg-bg transition-transform ${
+						on ? 'translate-x-3.5' : 'translate-x-0.5'
+					}`}
+				/>
+			</button>
+		</label>
+	)
+}
+
 function CounterToggle() {
 	const on = useShowCounter()
 	return (

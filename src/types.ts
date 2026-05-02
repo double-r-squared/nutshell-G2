@@ -117,4 +117,11 @@ export interface Session {
 	// model id string ('claude-opus-4-7', 'claude-sonnet-4-6',
 	// 'claude-haiku-4-5-20251001'). Ignored for non-CC providers.
 	model?: string
+	// Per-session input mode for the chat detail textarea. 'text'
+	// (default) is the standard typing surface. 'stt' surfaces a mic
+	// button that drives useNutshellSTT — recording streams partial
+	// transcripts into draftText live; the user reviews + commits
+	// with Enter (or the existing single-tap on the glasses).
+	// Toggle lives in the chat detail's KnobsRow.
+	inputMode?: 'text' | 'stt'
 }
