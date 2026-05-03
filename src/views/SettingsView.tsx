@@ -1265,6 +1265,10 @@ function ClaudeCodeCard() {
 	// action is destructive (briefly disrupts every connected client).
 	const onUpdateSdk = useCallback(async () => {
 		if (updating) return
+		// TODO(ux): replace with the toolkit Dialog used elsewhere in
+		// the app — the native confirm() renders an iOS system popup
+		// which clashes with the rest of the app's custom modals.
+		// Backburner.
 		const ok = window.confirm(
 			'Update the Claude Agent SDK on the server?\n\n' +
 			'This installs the latest version and restarts the server, briefly ' +
