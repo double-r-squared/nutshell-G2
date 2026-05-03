@@ -63,7 +63,9 @@ import {
 	getClaudeCodeStatus,
 	getDefaultClaudeCodeModel,
 	setDefaultClaudeCodeModel,
+	updateClaudeSdk,
 	type ClaudeCodeStatus,
+	type SdkUpdateResult,
 } from '../client/claude-code'
 import {
 	getTranscribeStatus,
@@ -1234,6 +1236,8 @@ function ClaudeCodeCard() {
 	const [expanded, setExpanded] = useState(false)
 	const [status, setStatus] = useState<ClaudeCodeStatus | null | 'loading'>('loading')
 	const [defaultModel, setDefaultModelState] = useState<string | undefined>(() => getDefaultClaudeCodeModel())
+	const [updating, setUpdating] = useState(false)
+	const [updateResult, setUpdateResult] = useState<SdkUpdateResult | null>(null)
 
 	// Probe on mount so the header status dot is accurate even before
 	// the user opens the card; re-probe on each expand so opening it
@@ -1253,6 +1257,36 @@ function ClaudeCodeCard() {
 	}
 
 	const usable = status && status !== 'loading' && status.installed && status.authenticated
+	const sdkVersion = status && status !== 'loading' ? status.sdkVersion : null
+
+	// Update SDK — runs npm install + hot-restart on the server. Long-
+	// running (~30-60s); the WS will briefly disconnect during the
+	// restart and reconnect automatically. Confirms first since the
+	// action is destructive (briefly disrupts every connected client).
+	const onUpdateSdk = useCallback(async () => {
+		if (updating) return
+		const ok = window.confirm(
+			'Update the Claude Agent SDK on the server?\n\n' +
+			'This installs the latest version and restarts the server, briefly ' +
+			'disconnecting clients. Takes ~30–60 seconds.',
+		)
+		if (!ok) return
+		setUpdating(true)
+		setUpdateResult(null)
+		try {
+			const result = await updateClaudeSdk()
+			setUpdateResult(result)
+			// Re-probe status after a short delay so the header badge
+			// picks up the new version once the server's restart
+			// finishes.
+			window.setTimeout(async () => {
+				const fresh = await getClaudeCodeStatus()
+				setStatus(fresh)
+			}, 4_000)
+		} finally {
+			setUpdating(false)
+		}
+	}, [updating])
 
 	return (
 		<Card>
@@ -1267,6 +1301,13 @@ function ClaudeCodeCard() {
 						<StatusDot connected={!!usable} />
 					)}
 					<span className="text-default-title text-text">Claude Code</span>
+					{sdkVersion && (
+						<span
+							className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[11px] font-mono tracking-normal align-middle bg-surface-light text-text-dim"
+						>
+							v{sdkVersion}
+						</span>
+					)}
 				</div>
 				<CollapseChevron open={expanded} />
 			</button>
@@ -1294,6 +1335,36 @@ function ClaudeCodeCard() {
 							</span>
 						)}
 					</div>
+
+					{/* Update SDK — runs npm install + restart on the server.
+					    Only meaningful when the SDK is already installed; if
+					    not, the user needs to do an initial install separately
+					    (the npm i hint above covers that case). */}
+					{status && status !== 'loading' && status.installed && (
+						<div className="flex flex-col gap-1.5">
+							<button
+								type="button"
+								onClick={onUpdateSdk}
+								disabled={updating}
+								className="inline-flex items-center justify-center h-9 px-4 rounded-[6px] text-[13px] tracking-[-0.13px] font-medium bg-surface-light text-text hover:bg-surface-lighter transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+							>
+								{updating ? 'Updating…' : 'Update SDK'}
+							</button>
+							{updateResult && updateResult.ok && (
+								<div className="text-[11px] text-positive">
+									Updated{updateResult.before && updateResult.after
+										? ` from v${updateResult.before} → v${updateResult.after}`
+										: ''}
+									{updateResult.restarted ? ' · server restarting' : ''}
+								</div>
+							)}
+							{updateResult && !updateResult.ok && (
+								<div className="text-[11px] text-negative">
+									Update failed: {updateResult.error ?? 'unknown error'}
+								</div>
+							)}
+						</div>
+					)}
 
 					<Divider />
 

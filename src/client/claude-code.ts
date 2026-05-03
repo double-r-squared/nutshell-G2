@@ -76,6 +76,11 @@ export interface ClaudeCodeStatus {
 	// Server side returns this on /claude-code/status (added in 0.11.1)
 	// for diagnostic display in Settings.
 	claudePath: string | null
+	// Installed @anthropic-ai/claude-agent-sdk version, read from the
+	// SDK's package.json. Server returns null if it can't read it.
+	// Phone displays this as a vX.Y.Z badge next to the Claude Code
+	// card title (mirrors the server-version badge pattern).
+	sdkVersion: string | null
 }
 
 export interface ClaudeCodeSessionMeta {
@@ -99,9 +104,51 @@ export async function getClaudeCodeStatus(): Promise<ClaudeCodeStatus | null> {
 			hasProjectsDir: !!body.hasProjectsDir,
 			authenticated: !!body.authenticated,
 			claudePath: typeof body.claudePath === 'string' ? body.claudePath : null,
+			sdkVersion: typeof body.sdkVersion === 'string' ? body.sdkVersion : null,
 		}
 	} catch {
 		return null
+	}
+}
+
+// POST /admin/sdk-update — runs npm install @anthropic-ai/claude-agent-sdk@latest
+// on the server, then triggers a hot-restart so the new SDK loads.
+// Returns {ok, before, after, restarted, error?}. The phone's "Update SDK"
+// button in the Claude Code Settings card hits this; the WS will briefly
+// disconnect during the restart and reconnect automatically.
+export interface SdkUpdateResult {
+	ok: boolean
+	before: string | null
+	after: string | null
+	restarted: boolean
+	error?: string
+}
+
+export async function updateClaudeSdk(): Promise<SdkUpdateResult> {
+	const server = getActiveServer()
+	if (!server) {
+		return { ok: false, before: null, after: null, restarted: false, error: 'No server connected' }
+	}
+	const base = server.url.replace(/\/$/, '')
+	try {
+		const res = await encryptedFetch(`${base}/admin/sdk-update`, server.key, {})
+		if (res.status === 401) {
+			return { ok: false, before: null, after: null, restarted: false, error: 'Server rejected key (401)' }
+		}
+		if (res.status !== 200) {
+			return { ok: false, before: null, after: null, restarted: false, error: `Server returned ${res.status}` }
+		}
+		const body = JSON.parse(res.plaintext) as Partial<SdkUpdateResult>
+		return {
+			ok: !!body.ok,
+			before: typeof body.before === 'string' ? body.before : null,
+			after: typeof body.after === 'string' ? body.after : null,
+			restarted: !!body.restarted,
+			error: typeof body.error === 'string' ? body.error : undefined,
+		}
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		return { ok: false, before: null, after: null, restarted: false, error: message }
 	}
 }
 
