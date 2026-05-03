@@ -438,18 +438,22 @@ export class GlassesApp {
 		})
 		this.rendering = true
 		const status = formatMenuTime(this.state.batteryLevel)
-		// Time container shrinks to a centered ~200px strip — full-width
-		// + paddingLength=4 left-aligned the digits flush against the
-		// edge, which read awkwardly against the centered list below.
-		// Keeping the container narrow + xPosition-centered visually
-		// centers the time without depending on space-padding inside
-		// proportional fonts.
-		const TIME_W = 200
+		// Top-right corner placement — pulls the menu out of the user's
+		// central field of view so they can keep working / walking /
+		// whatever and still glance the time + chat/notes options
+		// peripherally. Time stacked above the chat/notes list, both
+		// right-aligned to the same x so they read as one column.
+		// Margin from the right edge is a few pixels so glyphs don't
+		// kiss the bezel.
+		const RIGHT_MARGIN = 6
+		const TIME_W = 160
+		const TIME_H = 32
+		const TIME_Y = 4
 		const time = new TextContainerProperty({
-			xPosition: Math.floor((W - TIME_W) / 2),
-			yPosition: 0,
+			xPosition: W - TIME_W - RIGHT_MARGIN,
+			yPosition: TIME_Y,
 			width: TIME_W,
-			height: 40,
+			height: TIME_H,
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
@@ -467,21 +471,18 @@ export class GlassesApp {
 		// label-match path. Now BOTH places build labels from the same
 		// menuTarget so they stay in sync. Selected row prefix is `> `,
 		// unselected is two leading spaces (preserves alignment).
-		// List shrinks to ~200px wide and centers under the time so the
-		// menu reads as a compact column instead of a full-width list.
 		const labels = listLabelsForMenu(this.state.menuTarget)
-		const MENU_W = 240
-		// Nudge the menu list right 15px so the labels align vertically
-		// with the time strip above. The two containers have different
-		// widths (TIME_W=200, MENU_W=240) so a pure horizontal-center
-		// leaves a 20px gap on the left between time text and menu
-		// labels — adding the offset closes most of that gap visually.
-		const MENU_X_OFFSET = 15
+		const MENU_W = 160
+		const MENU_Y = TIME_Y + TIME_H + 2
+		// Cap the list height at what two rows actually need so the
+		// container doesn't reserve dead space below. ~36 px per row
+		// matches the menu list's default itemHeight on G2.
+		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * 38 + 8)
 		const menu = new ListContainerProperty({
-			xPosition: Math.floor((W - MENU_W) / 2) + MENU_X_OFFSET,
-			yPosition: 40,
+			xPosition: W - MENU_W - RIGHT_MARGIN,
+			yPosition: MENU_Y,
 			width: MENU_W,
-			height: H - 40,
+			height: MENU_H,
 			borderWidth: 0,
 			borderColor: 5,
 			borderRadius: 0,
