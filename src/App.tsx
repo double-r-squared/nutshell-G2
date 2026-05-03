@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppShell } from 'even-toolkit/web'
 import {
+	IcFeatStocks,
 	IcMenuGear,
 	IcMenuHome,
 } from 'even-toolkit/web/icons/svg-icons'
 import { NotesView } from './views/NotesView'
 import { SettingsView } from './views/SettingsView'
+import { UsageView } from './views/UsageView'
 import {
 	SyncDiscardFlow,
 	type ServerOnlyItem,
@@ -31,10 +33,11 @@ interface AppProps {
 	bridgeReady: boolean
 }
 
-// Single home page replaces the previous chat/notes tab nav. Sessions,
-// notes, and projects all live as collapsible sections inside NotesView
-// (the home component); the gear opens settings as a sub-view.
-type ViewKey = 'notes' | 'settings'
+// Single home page (NotesView) is the root, with two sub-views: usage
+// and settings. Each sub-view's nav button swaps to a Home icon while
+// active so the user has a one-tap return path. Theme toggle stays
+// pinned on the left across all three.
+type ViewKey = 'notes' | 'usage' | 'settings'
 
 export function App({ bridgeReady }: AppProps) {
 	const { glassesApp, store } = useAppCtx()
@@ -105,16 +108,23 @@ export function App({ bridgeReady }: AppProps) {
 		console.info(`[reconcile] discarded ${items.length} server-only notes`)
 	}, [])
 
-	// Gear flips into settings; the Home icon flips back. Settings is
-	// the only sub-view of the unified home page.
-	const onGear = useCallback(() => {
-		setView('settings')
-	}, [])
-
 	const header = (
 		<div className="px-3 pt-2 pb-1 flex items-center gap-2">
 			<ThemeToggle />
 			<div className="flex-1" />
+			{view === 'usage' ? (
+				<IconButton
+					label="Home"
+					onClick={() => setView('notes')}
+					icon={<IcMenuHome width={22} height={22} />}
+				/>
+			) : (
+				<IconButton
+					label="Usage"
+					onClick={() => setView('usage')}
+					icon={<IcFeatStocks width={22} height={22} />}
+				/>
+			)}
 			{view === 'settings' ? (
 				<IconButton
 					label="Home"
@@ -124,7 +134,7 @@ export function App({ bridgeReady }: AppProps) {
 			) : (
 				<IconButton
 					label="Settings"
-					onClick={onGear}
+					onClick={() => setView('settings')}
 					icon={<IcMenuGear width={22} height={22} />}
 				/>
 			)}
@@ -137,6 +147,8 @@ export function App({ bridgeReady }: AppProps) {
 			<AppShell header={header}>
 				{view === 'settings' ? (
 					<SettingsView bridgeReady={bridgeReady} />
+				) : view === 'usage' ? (
+					<UsageView />
 				) : (
 					<NotesView />
 				)}

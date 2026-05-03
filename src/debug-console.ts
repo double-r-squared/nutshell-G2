@@ -13,6 +13,7 @@ let installed = false
 export function installDebugConsole(
   output: HTMLElement,
   clearButton?: HTMLButtonElement | null,
+  copyButton?: HTMLButtonElement | null,
 ) {
   if (installed) return
   installed = true
@@ -28,6 +29,51 @@ export function installDebugConsole(
     entries.length = 0
     renderEntries(entries, output, summaryText)
   })
+
+  // Copy button — serializes the current entries to plain text and
+  // pushes onto the clipboard so the user can paste into a bug
+  // report or chat. Same format the rendered rows use so what they
+  // see matches what they paste. Briefly flips the button label to
+  // confirm; reverts after 1.4 s.
+  if (copyButton) {
+    const originalLabel = copyButton.textContent ?? 'Copy'
+    let revertTimer: number | null = null
+    copyButton.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      const text = entries.length === 0
+        ? '(empty)'
+        : entries
+          .map((entry) => `${entry.timestamp} ${entry.level.padEnd(5)} ${entry.message}`)
+          .join('\n')
+      let ok = false
+      try {
+        await navigator.clipboard.writeText(text)
+        ok = true
+      } catch {
+        // Older webviews may not have the async clipboard API. Fall
+        // back to a hidden textarea + execCommand. Skipped on
+        // anything that doesn't have document.execCommand either.
+        try {
+          const ta = document.createElement('textarea')
+          ta.value = text
+          ta.style.position = 'fixed'
+          ta.style.opacity = '0'
+          document.body.append(ta)
+          ta.select()
+          ok = document.execCommand('copy')
+          ta.remove()
+        } catch {
+          ok = false
+        }
+      }
+      copyButton.textContent = ok ? 'Copied' : 'Copy failed'
+      if (revertTimer != null) window.clearTimeout(revertTimer)
+      revertTimer = window.setTimeout(() => {
+        copyButton.textContent = originalLabel
+        revertTimer = null
+      }, 1400)
+    })
+  }
 
   const original = {
     log: console.log.bind(console),

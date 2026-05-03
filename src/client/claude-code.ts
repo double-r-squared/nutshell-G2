@@ -150,6 +150,53 @@ export async function fetchClaudeCodeTurns(
 	}
 }
 
+// Token / cost totals returned by the server's /claude-code/usage
+// endpoint — sums every assistant turn whose timestamp falls inside
+// the rolling 5-hour and 7-day windows. Phone divides spent_usd by
+// the active plan limit to derive the % filling each progress bar
+// on the Usage page.
+export interface ClaudeUsageBucket {
+	spent_usd: number
+	tokens_in: number
+	tokens_out: number
+}
+export interface ClaudeUsage {
+	session: ClaudeUsageBucket
+	week: ClaudeUsageBucket
+	generatedAt: number
+	sessionStart: number
+	weekStart: number
+}
+
+export async function getClaudeUsage(): Promise<ClaudeUsage | null> {
+	const server = getActiveServer()
+	if (!server) return null
+	const base = server.url.replace(/\/$/, '')
+	try {
+		const res = await encryptedFetch(`${base}/claude-code/usage`, server.key, {})
+		if (res.status !== 200) return null
+		const body = JSON.parse(res.plaintext) as Partial<ClaudeUsage>
+		if (!body || !body.session || !body.week) return null
+		return {
+			session: {
+				spent_usd: Number(body.session.spent_usd) || 0,
+				tokens_in: Number(body.session.tokens_in) || 0,
+				tokens_out: Number(body.session.tokens_out) || 0,
+			},
+			week: {
+				spent_usd: Number(body.week.spent_usd) || 0,
+				tokens_in: Number(body.week.tokens_in) || 0,
+				tokens_out: Number(body.week.tokens_out) || 0,
+			},
+			generatedAt: Number(body.generatedAt) || Date.now(),
+			sessionStart: Number(body.sessionStart) || 0,
+			weekStart: Number(body.weekStart) || 0,
+		}
+	} catch {
+		return null
+	}
+}
+
 export async function listClaudeCodeSessions(): Promise<ClaudeCodeSessionMeta[] | null> {
 	const server = getActiveServer()
 	if (!server) return null

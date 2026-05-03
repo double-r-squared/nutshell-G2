@@ -324,26 +324,16 @@ function OpenRouterCard() {
 				<span className="text-default-title text-text">OpenRouter API key</span>
 				<InfoPopover title="OpenRouter API key">
 					<p>
-						An OpenRouter API key lets the phone make AI calls (summaries,
-						voice Q&amp;A) using OpenRouter's model gateway.
-					</p>
-					<p>
-						You only need this if your Nutshell server isn't running a
-						local LLM. Start the server with{' '}
+						Powers summaries and voice Q&amp;A when the server isn't running
+						a local LLM. Start the server with{' '}
 						<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
 							--ollama
 						</code>{' '}
-						and the phone routes calls there instead. With both
-						configured, OpenRouter is the fallback for when the local
-						model is unreachable.
+						to run locally; OpenRouter then becomes the fallback.
 					</p>
 					<p>
-						<strong>Per-client storage</strong>
-					</p>
-					<p>
-						Each client (phone, browser extension) stores its own copy of
-						the key locally — they don't sync. If you rotate the key, paste
-						the new one into both.
+						Stored per-client (phone, extension) — keys don't sync. Rotate
+						in both.
 					</p>
 				</InfoPopover>
 				<a
@@ -1173,40 +1163,26 @@ function LlmRoutingControls() {
 					</span>
 					<InfoPopover title="Local LLM routing">
 						<p>
-							Picks where AI summaries and voice Q&amp;A run. Local LLM
-							means an Ollama instance on the connected server (start it
-							with{' '}
+							Where AI calls run. Local = the server's Ollama (start with{' '}
 							<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
 								--ollama
 							</code>
-							); otherwise calls go to OpenRouter.
+							).
 						</p>
 						<p>
-							<strong>Off</strong>
-						</p>
-						<p>Always uses OpenRouter — local LLM is never tried.</p>
-						<p>
-							<strong>Prefer</strong>
+							<strong>Off</strong> — always OpenRouter.
 						</p>
 						<p>
-							Tries the local LLM first; falls back to OpenRouter if it's
-							unreachable or refuses the request.
+							<strong>Prefer</strong> — local first, OpenRouter on failure.
 						</p>
 						<p>
-							<strong>Strict</strong>
+							<strong>Strict</strong> — local only; fail if unreachable.
+							Nothing leaves your machine.
 						</p>
 						<p>
-							Commits to the local LLM and fails the request if it's
-							unreachable. Use when you don't want any prompts leaving your
-							machine.
-						</p>
-						<p>
-							<strong>Retry limit</strong>
-						</p>
-						<p>
-							How many times to retry the local LLM on a schema-validation
-							failure before giving up. Only matters when there's no
-							OpenRouter key to fall back to.
+							<strong>Retry limit</strong> — how many times to retry local
+							on schema failure before giving up. Only matters with no
+							OpenRouter fallback.
 						</p>
 					</InfoPopover>
 				</div>
@@ -1793,24 +1769,19 @@ function LayoutCard() {
 					<span className="text-default-title text-text">Glasses layout</span>
 					<InfoPopover title="Glasses layout">
 						<p>
-							Tunes how long-form content renders on the glasses. Changes push
-							to the glasses automatically with a short debounce.
+							Tunes long-form rendering. Pushes to the glasses automatically.
 						</p>
 						<p>
-							<strong>Topic column width</strong> — chapter list width on the
-							overview screen. Wider fits more of each heading; preview shrinks
-							by the same amount.
+							<strong>Topic column width</strong> — chapter list width on
+							overview. Wider fits more heading, shrinks preview.
 						</p>
 						<p>
-							<strong>Preview chars</strong> — character cap on the overview
-							preview pane before truncation. If the preview overflows its
-							container the SDK makes it scrollable, so dial this down when
-							you narrow the column.
+							<strong>Preview chars</strong> — cap before truncation. Dial
+							down if the preview overflows.
 						</p>
 						<p>
-							<strong>Indent</strong> — controls the doc-home file list. Auto
-							indents files under their folder row in mixed projects. Flat
-							always renders flush.
+							<strong>Indent</strong> — doc-home file list. Auto indents
+							under folders; Flat is flush.
 						</p>
 					</InfoPopover>
 				</div>
@@ -1994,38 +1965,22 @@ function HeadGesturesCard() {
 					<span className="text-default-title text-text">Head gestures</span>
 					<InfoPopover title="Head gestures">
 						<p>
-							Tilt your head while reading a note to trigger actions
-							hands-free. The IMU only streams while you're on the reading
-							screen so it doesn't drain battery elsewhere.
+							Tilt while reading to trigger actions. IMU only runs on the
+							reading screen.
 						</p>
 						<p>
-							<strong>Look up to Ask</strong>
+							<strong>Look up</strong> — voice Ask on the current note.
 						</p>
 						<p>
-							Opens the voice-Ask overlay so you can ask a follow-up
-							question about the note you're reading.
+							<strong>Look down</strong> — open the QA Bank for this note.
 						</p>
 						<p>
-							<strong>Look down for QA Bank</strong>
+							<strong>Calibrate</strong> — required once per session. Look
+							straight, then down, then up; hold each a beat.
 						</p>
 						<p>
-							Opens the running list of every Ask you've made on this note.
-						</p>
-						<p>
-							<strong>Calibrate</strong>
-						</p>
-						<p>
-							Teaches the detector which axis is pitch on your head — needed
-							once after you put the glasses on. Look straight, then down,
-							then up, holding each for a beat.
-						</p>
-						<p>
-							<strong>Calibration failed</strong>
-						</p>
-						<p>
-							Means the IMU samples were too noisy or didn't span enough
-							range to fit a stable axis. Sit still, hold each pose a full
-							second, and try again — usually clears on the second attempt.
+							If calibration fails, sit still and hold each pose a full
+							second. Usually works on the second try.
 						</p>
 					</InfoPopover>
 				</div>
@@ -2112,6 +2067,7 @@ function describeCalibration(s: CalibrationState): string {
 function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 	const logRef = useRef<HTMLDivElement | null>(null)
 	const clearRef = useRef<HTMLButtonElement | null>(null)
+	const copyRef = useRef<HTMLButtonElement | null>(null)
 	const installed = useRef(false)
 	const [expanded, setExpanded] = useState(false)
 
@@ -2122,7 +2078,7 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 	// the log div is just hidden.
 	useEffect(() => {
 		if (expanded && !installed.current && logRef.current) {
-			installDebugConsole(logRef.current, clearRef.current)
+			installDebugConsole(logRef.current, clearRef.current, copyRef.current)
 			installed.current = true
 		}
 	}, [expanded])
@@ -2172,29 +2128,22 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 				<div className="flex items-center gap-1.5">
 					<span className="text-default-title text-text">Debug</span>
 					<InfoPopover title="Debug">
+						<p>Server pings. Output drops into the console below.</p>
 						<p>
-							Diagnostic buttons that send signals to the server and dump the
-							results into the console below. Useful for "is the server alive?"
-							/ "what features are available?" / "did my update apply?"
-							without SSHing into the server.
+							<strong>srv</strong> · last line of server.log.
 						</p>
 						<p>
-							<strong>srv</strong> · last non-empty line from server.log.
+							<strong>upd</strong> · last line of updater.log.
 						</p>
 						<p>
-							<strong>upd</strong> · last non-empty line from updater.log.
+							<strong>list</strong> · /health.features JSON.
 						</p>
 						<p>
-							<strong>list</strong> · /health.features as JSON.
+							<strong>restart</strong> · hot-restart server. Brief WS
+							disconnect; clients auto-reconnect.
 						</p>
 						<p>
-							<strong>restart</strong> · POST /admin/restart — closes listeners
-							and re-listens on the same port. Brief WS disconnect; clients
-							auto-reconnect.
-						</p>
-						<p>
-							<strong>sync</strong> · forces a manual notes reconcile against
-							the connected server.
+							<strong>sync</strong> · force a notes reconcile.
 						</p>
 					</InfoPopover>
 				</div>
@@ -2239,13 +2188,23 @@ function DeveloperCard({ bridgeReady }: { bridgeReady: boolean }) {
 						<span className="text-[13px] text-text-dim tracking-[-0.13px]">
 							Console
 						</span>
-						<button
-							ref={clearRef}
-							type="button"
-							className="text-[12px] px-2 py-1 rounded-[6px] bg-surface-light text-text-dim hover:bg-surface-lighter"
-						>
-							Clear
-						</button>
+						<div className="flex items-center gap-1.5">
+							<button
+								ref={copyRef}
+								type="button"
+								className="text-[12px] px-2 py-1 rounded-[6px] bg-surface-light text-text-dim hover:bg-surface-lighter"
+								title="Copy console contents"
+							>
+								Copy
+							</button>
+							<button
+								ref={clearRef}
+								type="button"
+								className="text-[12px] px-2 py-1 rounded-[6px] bg-surface-light text-text-dim hover:bg-surface-lighter"
+							>
+								Clear
+							</button>
+						</div>
 					</div>
 					<div
 						ref={logRef}
