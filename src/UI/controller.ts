@@ -478,7 +478,7 @@ export class GlassesApp {
 		// flipping the list into scroll mode (the row-truncation
 		// indicator appears below ~50). Two rows × 57 + small padding
 		// fits the chat / notes list cleanly without leaving dead space.
-		const MENU_ROW_H = 20
+		const MENU_ROW_H = 16
 		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * MENU_ROW_H + 8)
 		const menu = new ListContainerProperty({
 			xPosition: LEFT_MARGIN,
@@ -1874,19 +1874,27 @@ export class GlassesApp {
 			// Always repush so the user gets visible feedback on every
 			// gesture. menuTarget tracks where the SDK cursor is so
 			// sysEvent CLICKs (which don't carry idx) navigate to the
-			// right target.
-			const cur = this.state.menuTarget === 'notes' ? 1 : 0
-			const next = this.resolveTargetIndex(et, idx, cur, 2)
-			this.state.menuTarget = next === 1 ? 'notes' : 'chat'
+			// right target. Item 0 is the spacer; the actual chat / notes
+			// options live at indices 1 and 2.
+			const cur = this.state.menuTarget === 'notes' ? 2 : 1
+			const next = this.resolveTargetIndex(et, idx, cur, 3)
+			if (next === 1) this.state.menuTarget = 'chat'
+			else if (next === 2) this.state.menuTarget = 'notes'
+			// next === 0 is the spacer — leave menuTarget at its prior
+			// value so a sysEvent CLICK from the spacer row still picks
+			// the most recent real selection.
 			void this.pushMenu().then(() => this.notify())
 			return
 		}
 		if (et === OsEventTypeList.CLICK_EVENT) {
-			const cur = this.state.menuTarget === 'notes' ? 1 : 0
+			const cur = this.state.menuTarget === 'notes' ? 2 : 1
 			const targetIndex = typeof idx === 'number' && Number.isFinite(idx)
-				? Math.min(Math.max(idx, 0), 1)
+				? Math.min(Math.max(idx, 0), 2)
 				: cur
-			const target: 'chat' | 'notes' = targetIndex === 0 ? 'chat' : 'notes'
+			// Spacer row — no action. User can scroll past it to reach the
+			// real options below.
+			if (targetIndex === 0) return
+			const target: 'chat' | 'notes' = targetIndex === 1 ? 'chat' : 'notes'
 			this.state.menuTarget = target
 			this.state.uiHidden = false
 			this.lastNavAt = Date.now()
@@ -3474,7 +3482,10 @@ function formatChatCounter(input: string): string {
 // still tracks internally via state.menuTarget so sysEvent CLICKs
 // (which don't carry idx) navigate to the right target.
 function listLabelsForMenu(_target: 'chat' | 'notes' | undefined): string[] {
-	return ['chat', 'notes']
+	// Single-space first row is intentional — used as a top spacer so
+	// the real options sit one row down from the time strip. Click
+	// handler treats idx 0 as a no-op; chat / notes stay at idx 1 / 2.
+	return [' ', 'chat', 'notes']
 }
 
 function formatMenuTime(_batteryLevel: number | undefined): string {
