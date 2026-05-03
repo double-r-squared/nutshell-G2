@@ -34,6 +34,21 @@ async function main() {
 	const bridge = await waitForEvenAppBridge()
 	await hydratePersistence(bridge)
 
+	// Adapter for even-toolkit's GlassBridgeSource (used by useNutshellSTT).
+	// The toolkit looks for window.__evenBridge with shape:
+	//   { rawBridge: { audioControl(open) }, onEvent(cb) }
+	// EvenAppBridge from @evenrealities/even_hub_sdk exposes audioControl
+	// directly + onEvenHubEvent for the listener — we shim into the
+	// expected shape so STT capture works without rewriting the audio
+	// path. Install before React mounts so the hook can grab it on first
+	// render.
+	;(window as unknown as { __evenBridge: unknown }).__evenBridge = {
+		rawBridge: {
+			audioControl: (open: boolean) => bridge.audioControl(open),
+		},
+		onEvent: (cb: (event: unknown) => void) => bridge.onEvenHubEvent(cb as never),
+	}
+
 	// Pull the server-updating singleton's persisted state into memory.
 	// Has to run AFTER hydratePersistence (cache is empty before that)
 	// and BEFORE React mounts (so the banner shows immediately if we

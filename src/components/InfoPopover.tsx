@@ -32,11 +32,11 @@ export function InfoPopover({ title, children, className = '', ariaLabel }: Prop
 				title={title}
 				actions={[{ label: 'Got it', onClick: () => setOpen(false) }]}
 			>
-				{/* Slightly larger body text than the card subtitles so popups
-				    feel like reading material; tighter gap between a heading
-				    paragraph (with <strong>) and its description, wider gap
-				    between sections. */}
-				<div className="text-[15px] tracking-[-0.15px] text-text leading-relaxed flex flex-col gap-3 mt-2 [&_p:has(strong:only-child)]:mb-[-6px] [&_strong]:text-text-highlight">
+				{/* Plain bold + body text — no special font tricks (broke in
+				    dark mode), no negative-margin hacks. Fixed max height
+				    with overflow-y-auto so longer info blocks scroll inside
+				    the dialog instead of stretching it down the page. */}
+				<div className="text-[14px] tracking-[-0.14px] text-text leading-relaxed flex flex-col gap-2 mt-1 max-h-[55vh] overflow-y-auto pr-1">
 					{children}
 				</div>
 			</Dialog>

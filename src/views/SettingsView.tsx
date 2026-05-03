@@ -67,6 +67,7 @@ import {
 } from '../client/claude-code'
 import {
 	getTranscribeStatus,
+	restartTranscribeDaemon,
 	type TranscribeStatus,
 } from '../client/transcribe'
 import {
@@ -1398,6 +1399,16 @@ function VoiceToTextCard() {
 	const [model, setModelState] = useState<string | undefined>(() => getWhisperModel())
 	const [vadSilence, setVadSilenceState] = useState<number>(() => getVadSilenceMs())
 	const [autoSend, setAutoSendState] = useState<boolean>(() => getAutoSendOnPause())
+	// "Applied" tracks the model that's actually loaded in the server
+	// daemon. We don't know this from the wire (the daemon doesn't echo
+	// back its current model), so we initialize from the persisted local
+	// setting on first mount — that's the model that was running last
+	// time the user applied a change. Anything the user picks afterward
+	// becomes "pending" until the apply button confirms with the server.
+	const [appliedModel, setAppliedModel] = useState<string | undefined>(() => getWhisperModel())
+	const [applying, setApplying] = useState(false)
+	const [applyError, setApplyError] = useState<string | null>(null)
+	const [applySuccess, setApplySuccess] = useState(false)
 
 	// Probe on mount so the header dot reflects server state without
 	// needing to expand the card first; re-probe on each expand for
@@ -1423,7 +1434,30 @@ function VoiceToTextCard() {
 	const onPickModel = (id: string | undefined) => {
 		setModelState(id)
 		setWhisperModel(id)
+		setApplyError(null)
+		setApplySuccess(false)
 	}
+	const onApplyModel = async () => {
+		if (applying) return
+		setApplying(true)
+		setApplyError(null)
+		setApplySuccess(false)
+		try {
+			await restartTranscribeDaemon()
+			setAppliedModel(model)
+			setApplySuccess(true)
+			// Auto-clear the success badge after a beat so the apply
+			// button doesn't read "Applied" forever — feedback is
+			// transient, the disabled state (pending === applied) is
+			// the durable signal.
+			window.setTimeout(() => setApplySuccess(false), 2400)
+		} catch (err) {
+			setApplyError(err instanceof Error ? err.message : String(err))
+		} finally {
+			setApplying(false)
+		}
+	}
+	const modelDirty = model !== appliedModel
 	const onVadChange = (v: number) => {
 		setVadSilenceState(v)
 		setVadSilenceMs(v)
@@ -1518,7 +1552,10 @@ function VoiceToTextCard() {
 								<div className="text-[12px] text-text-dim">
 									Whisper model — server downloads on first use
 								</div>
-								<div className="flex flex-col gap-1.5">
+								<div
+									className={`flex flex-col gap-1.5 transition-opacity ${applying ? 'opacity-50 pointer-events-none' : ''}`}
+									aria-disabled={applying}
+								>
 									<ProviderRow
 										id={undefined}
 										label="Base (default)"
@@ -1537,9 +1574,41 @@ function VoiceToTextCard() {
 										/>
 									))}
 								</div>
+								{/* Apply button — only the daemon-restart endpoint
+								    actually swaps the model server-side. Disabled
+								    when the picker matches what's already loaded
+								    (no work to do) and when a previous request is
+								    still in flight (one-at-a-time). The status
+								    line below the button surfaces success / error
+								    so the user has a clear "did it land?" signal
+								    before they try recording again. */}
+								<button
+									type="button"
+									onClick={onApplyModel}
+									disabled={applying || !modelDirty || !usable}
+									className="mt-1 inline-flex items-center justify-center gap-2 h-9 px-4 rounded-[6px] text-[13px] tracking-[-0.13px] font-medium bg-accent text-on-accent transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+								>
+									{applying
+										? 'Reloading daemon…'
+										: modelDirty
+										? 'Apply model change'
+										: applySuccess
+										? 'Applied'
+										: 'Up to date'}
+								</button>
+								{applyError && (
+									<div className="text-[11px] text-negative">
+										Restart failed: {applyError}
+									</div>
+								)}
+								{!applyError && applySuccess && (
+									<div className="text-[11px] text-positive">
+										Daemon reloaded — next dictation uses the new model.
+									</div>
+								)}
 								<div className="text-[11px] text-text-muted italic">
-									Note: model switches require a server restart in v1 — the daemon
-									honors the first session's choice for its lifetime.
+									Switching models reboots the server's STT daemon; any
+									in-flight dictation aborts.
 								</div>
 							</div>
 						</>

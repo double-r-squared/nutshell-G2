@@ -75,6 +75,7 @@ import {
 	W,
 } from './constants'
 import {
+	CHAT_INPUT_HEIGHT_MIN,
 	getChatInputHeight,
 	getPreviewChars,
 	getTopicChars,
@@ -194,6 +195,13 @@ export interface AppState {
 	chatStreamText?: string            // full text of the selected prompt + reply
 	chatStreamPageIndex?: number       // current page in chat-expanded
 	chatDisplayedInput?: string        // live keystroke echo from /chat/keys WS
+	// STT hint text shown in the chat-prompt input region when the
+	// input is empty AND we're in voice mode. Replaces the cursor
+	// with "Tap to record" / "Listening…" so the user reads the
+	// affordance instead of a blinking cursor that doesn't apply
+	// during dictation. Cleared by the phone when text mode is on
+	// or actual content lands.
+	chatPromptHint?: string
 	// Cross-topic scrolling on chat-expanded — when the user scrolls
 	// past the last page of the current topic, we bump chatTopicIndex
 	// and ask the phone for the new content via chatTopicChangeHandler.
@@ -579,16 +587,18 @@ export class GlassesApp {
 		// exist beyond the visible window. Keeps the topic-list shape
 		// consistent with the long-form view.
 		const navText = windowedNavText(topics, idx, OVERVIEW_WINDOW_SIZE)
-		// Preview pane also gets a position header (`[i/N] {topic}`)
-		// mirroring the overview's section header. Two visible places
-		// update on every scroll — the nav marker and the preview
-		// header — so the user has a strong cue for "I just moved".
-		const previewSrc = this.state.chatStreamText ?? ''
-		const headerLine =
-			topics.length > 1 && topics[idx]
-				? `[${idx + 1}/${topics.length}] ${topics[idx]}\n\n`
-				: ''
-		const headerBytes = byteLength(headerLine)
+		// Preview pane shows the same content as chat-expanded but cleaned
+		// up for the side-by-side overview shape. The earlier [i/N] +
+		// truncated-topic header duplicated the topic-list-on-the-left
+		// for no payoff; dropped. The leading `> ` marker is meaningful
+		// in chat-expanded (signals "this was the prompt") but reads as
+		// noise in the preview where the prompt naturally sits at the
+		// top — strip it. The 3-newline separator between prompt and
+		// reply is also a chat-expanded affordance that wastes vertical
+		// space here; collapse to a single blank line.
+		let previewSrc = this.state.chatStreamText ?? ''
+		previewSrc = previewSrc.replace(/^> /, '')
+		previewSrc = previewSrc.replace(/\n{3,}/g, '\n\n')
 		// Cap to the user's preview-chars preference so the chat KnobsRow
 		// slider actually has an effect — was previously rendering the
 		// full STARTUP_TEXT_BYTES (999B) regardless of slider position.
@@ -596,8 +606,7 @@ export class GlassesApp {
 		// "show less in the overview, tap to read" knob rather than a
 		// content-truncation one. Same shape as the overview screen.
 		const previewBudget = Math.min(STARTUP_TEXT_BYTES, getPreviewChars())
-		const bodyBudget = Math.max(40, previewBudget - headerBytes)
-		const previewBody = headerLine + truncBytes(previewSrc, bodyBudget)
+		const previewBody = truncBytes(previewSrc, previewBudget)
 		const nav = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -650,7 +659,16 @@ export class GlassesApp {
 	private async pushChatPrompt() {
 		if (this.rendering) return false
 		this.rendering = true
-		const inputHeight = getChatInputHeight()
+		// In STT mode while empty (idle / connecting / listening) the
+		// input container only needs room for the hint string, so we
+		// shrink to the minimum height — gives the stream container more
+		// vertical room to show streamed reply text. Once a transcript
+		// lands (inputText.length > 0) we expand back to the user's
+		// chosen height so the prompt doesn't get clipped.
+		const userInputHeight = getChatInputHeight()
+		const sttEmpty =
+			this.chatPromptInputMode === 'stt' && !(this.state.chatDisplayedInput ?? '').length
+		const inputHeight = sttEmpty ? CHAT_INPUT_HEIGHT_MIN : userInputHeight
 		const streamHeight = Math.max(40, H - inputHeight)
 		const inputTop = H - inputHeight
 		const streamText = truncBytes(this.state.chatStreamText ?? '', STARTUP_TEXT_BYTES)
@@ -659,7 +677,19 @@ export class GlassesApp {
 		// Show the cursor on the very first render too so the user
 		// always knows where they are; the tick takes over from here.
 		this.cursorVisible = true
-		const inputContent = inputText + '|'
+		// STT mode replaces the empty cursor with a textual hint so the
+		// user knows what to do (tap to start recording / listening for
+		// audio) instead of staring at a blinking cursor. Once dictation
+		// produces text, inputText fills and the hint goes away.
+		const hint = this.state.chatPromptHint
+		const cursorSuppressed = this.chatPromptCursorSuppressed
+		const inputContent = inputText
+			? inputText + (cursorSuppressed ? '' : '|')
+			: hint
+			? hint
+			: cursorSuppressed
+			? ''
+			: '|'
 		const stream = new TextContainerProperty({
 			xPosition: 0,
 			yPosition: 0,
@@ -1321,9 +1351,22 @@ export class GlassesApp {
 			this.state.chatDisplayedInput = text
 			return
 		}
+		// STT mode toggles the input border at the empty↔filled boundary
+		// (no border = "tap to record" affordance, border = "this is your
+		// prompt"). The lightweight requestInputPush path only upgrades
+		// content, not container properties — so when we cross the
+		// boundary we need a full rebuild via pushChatPrompt to flip the
+		// border. Text mode always has a border, so this branch is a
+		// no-op there.
+		const wasEmpty = !(this.state.chatDisplayedInput ?? '').length
+		const nowEmpty = !text.length
 		this.state.chatDisplayedInput = text
 		this.cursorVisible = true
 		this.startCursorTick()
+		if (this.chatPromptInputMode === 'stt' && wasEmpty !== nowEmpty) {
+			await this.pushChatPrompt()
+			return
+		}
 		this.requestInputPush()
 	}
 
@@ -1379,8 +1422,15 @@ export class GlassesApp {
 	// stays consistent — bare ' ' is fine on the proportional font.
 	private async pushChatInputAndCounter(): Promise<void> {
 		const text = this.state.chatDisplayedInput ?? ''
-		const cursor = this.cursorVisible ? '|' : ' '
-		const content = text + cursor
+		const hint = this.state.chatPromptHint
+		// When STT mode posts a hint and the user has no draft yet,
+		// show the static hint ("Tap to record" / "Listening…") instead
+		// of the blinking cursor. The blink tick still fires every 500
+		// ms but writes the same hint string each time, so the user
+		// sees stable text rather than a flicker.
+		const suppress = this.chatPromptCursorSuppressed
+		const cursor = suppress ? '' : this.cursorVisible ? '|' : ' '
+		const content = !text && hint ? hint : text + cursor
 		const counter = this.chatCounterEnabled
 			? (formatChatCounter(text) || ' ')
 			: ' '
@@ -1525,6 +1575,43 @@ export class GlassesApp {
 	private chatPromptInputMode: 'text' | 'stt' = 'text'
 	setChatPromptInputMode(mode: 'text' | 'stt'): void {
 		this.chatPromptInputMode = mode
+	}
+
+	// Empty-state hint shown in the chat-prompt input region when the
+	// user is in STT mode and there's no transcript yet. Phone updates
+	// this from useEffect tracking sttState + draftText:
+	//   idle  + empty draft → 'Tap to record'
+	//   listening + empty   → 'Listening…'
+	//   anything else       → null (cursor + content render normally)
+	// Setting this re-renders chat-prompt if currently active so the
+	// transition is immediate.
+	async setChatPromptHint(hint: string | null): Promise<void> {
+		const next = hint ?? undefined
+		if (this.state.chatPromptHint === next) return
+		this.state.chatPromptHint = next
+		if (this.state.screen === 'chat-prompt') {
+			await this.pushChatPrompt()
+			this.notify()
+		}
+	}
+
+	// Suppresses the blinking cursor in chat-prompt regardless of draft
+	// state. Phone flips this on while STT is listening so the cursor
+	// doesn't compete with the hint / interim-transcript flow — the
+	// absence of cursor blink itself becomes the "still recording"
+	// signal, mirroring the orange border + pulsing mic on the phone.
+	// Cleared back to false when listening stops so the user sees the
+	// cursor at the end of their locked-in transcript.
+	private chatPromptCursorSuppressed = false
+	async setChatPromptCursorSuppressed(suppressed: boolean): Promise<void> {
+		if (this.chatPromptCursorSuppressed === suppressed) return
+		this.chatPromptCursorSuppressed = suppressed
+		if (this.state.screen === 'chat-prompt') {
+			// pushChatInputAndCounter is the lightweight path that
+			// handles cursor changes — no full rebuild needed since
+			// nothing about the container properties shifts.
+			await this.pushChatInputAndCounter()
+		}
 	}
 
 	// Voice gestures on chat-prompt. Single-tap routes through
@@ -2252,10 +2339,10 @@ export class GlassesApp {
 		return project?.name ?? 'Docs'
 	}
 
-	private async enterDocHome(serverId: string, projectId: string, folderId?: string) {
+	private async enterDocHome(serverId: string, projectId: string | undefined, folderId?: string) {
 		const session = getSessionState(serverId)
 		if (!session) return
-		const allFiles = getProjectFiles(serverId, projectId)
+		const allFiles = projectId ? getProjectFiles(serverId, projectId) : []
 		this.state.docServerId = serverId
 		this.state.docProjectId = projectId
 		this.state.docFolderId = folderId

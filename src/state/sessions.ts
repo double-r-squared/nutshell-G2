@@ -69,6 +69,7 @@ export interface CreateSessionOptions {
 	title?: string
 	provider?: ChatProvider
 	claudeCodeSessionId?: string
+	claudeCodeCwd?: string
 }
 
 export function createSession(opts: CreateSessionOptions = {}): Session {
@@ -82,6 +83,7 @@ export function createSession(opts: CreateSessionOptions = {}): Session {
 	}
 	if (opts.provider && opts.provider !== 'auto') session.provider = opts.provider
 	if (opts.claudeCodeSessionId) session.claudeCodeSessionId = opts.claudeCodeSessionId
+	if (opts.claudeCodeCwd) session.claudeCodeCwd = opts.claudeCodeCwd
 	const next = [session, ...load()]
 	save(next)
 	return session

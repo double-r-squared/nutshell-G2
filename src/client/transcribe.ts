@@ -32,7 +32,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GlassBridgeSource } from 'even-toolkit/stt'
 import { float32ToPcm16 } from 'even-toolkit/stt'
-import { decryptFrame, encryptedFrame } from './crypto'
+import { decryptFrame, encryptedFetch, encryptedFrame } from './crypto'
 import { getActiveServer } from './doc-session'
 
 // ── Server feature probe ────────────────────────────────────────────────────
@@ -59,6 +59,38 @@ export async function getTranscribeStatus(): Promise<TranscribeStatus> {
 		return { connected: true, available }
 	} catch {
 		return { connected: false, available: false }
+	}
+}
+
+// POST /transcribe/restart — kills the server's faster-whisper daemon
+// so the next /transcribe/stream session boots with a fresh model.
+// Used by the Voice-to-text Settings card after the user picks a new
+// model: persisting the local setting alone won't take effect because
+// the running daemon honors its first-session choice for its lifetime.
+// Throws on transport / auth / server-side failure so callers can show
+// the error inline.
+export async function restartTranscribeDaemon(): Promise<{
+	killed: boolean
+	available: boolean
+}> {
+	const server = getActiveServer()
+	if (!server) throw new Error('No server connected')
+	const base = server.url.replace(/\/$/, '')
+	const res = await encryptedFetch(`${base}/transcribe/restart`, server.key, {})
+	if (res.status === 401) throw new Error('Server rejected key (401)')
+	if (res.status !== 200) throw new Error(`Server returned ${res.status}`)
+	let body: { ok?: boolean; killed?: boolean; available?: boolean }
+	try {
+		body = JSON.parse(res.plaintext) as typeof body
+	} catch {
+		throw new Error('Server returned malformed response')
+	}
+	if (!body || body.ok !== true) {
+		throw new Error('Server rejected restart request')
+	}
+	return {
+		killed: !!body.killed,
+		available: !!body.available,
 	}
 }
 

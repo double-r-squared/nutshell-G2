@@ -111,6 +111,16 @@ export interface Session {
 	// CC session to drop into; never changes for that session's
 	// lifetime. Ignored for non-CC providers.
 	claudeCodeSessionId?: string
+	// Working directory the Claude Code session was originally
+	// created in. The SDK keys session JSONLs by encoded cwd, so
+	// resuming requires the same cwd that produced the file —
+	// without this, the SDK looks under the server's cwd, fails to
+	// find the JSONL, and starts a fresh session (or returns nothing
+	// at all). Captured from listClaudeCodeSessions when the user
+	// picks an existing thread; left undefined for fresh sessions
+	// (server falls back to its own cwd). Ignored for non-CC
+	// providers.
+	claudeCodeCwd?: string
 	// Per-session model override for CC turns. When unset, falls
 	// back to the global default in Settings → Claude Code (or the
 	// SDK's own default when neither is set). Stored as the SDK's

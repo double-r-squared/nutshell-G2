@@ -348,6 +348,7 @@ export function SessionsListPane({ onOpen }: { onOpen: (id: string) => void }) {
 				title,
 				provider: 'claude-code',
 				claudeCodeSessionId: meta?.sessionId,
+				claudeCodeCwd: meta?.cwd,
 			})
 			onOpen(session.id)
 		},
@@ -702,6 +703,31 @@ export function ChatDetailPane({
 	const { glassesApp } = useAppCtx()
 	const sessions = useSessions()
 	const session = sessions.find((s) => s.id === sessionId)
+	// Heal-on-mount: CC sessions created before claudeCodeCwd was a
+	// persisted field have a sessionId but no cwd. Without cwd the
+	// SDK looks under the server's cwd for the JSONL, fails to find
+	// it, and either starts a fresh session or returns nothing —
+	// presenting as "this session is broken, refresh the app." Fetch
+	// the server's CC session list once and patch in the matching cwd
+	// so subsequent prompts resume cleanly. Quiet failure — if the
+	// server can't list sessions we leave the field undefined and the
+	// session keeps behaving as it was.
+	useEffect(() => {
+		if (!session) return
+		if (session.provider !== 'claude-code') return
+		if (!session.claudeCodeSessionId) return
+		if (session.claudeCodeCwd) return
+		let cancelled = false
+		void (async () => {
+			const list = await listClaudeCodeSessions()
+			if (cancelled || !list) return
+			const match = list.find((s) => s.sessionId === session.claudeCodeSessionId)
+			if (match && match.cwd) {
+				patchSession(session.id, { claudeCodeCwd: match.cwd })
+			}
+		})()
+		return () => { cancelled = true }
+	}, [session])
 	const [draftText, setDraftText] = useState('')
 	const turnCount = session?.turns.length ?? 0
 	// Selected prompt — defaults to the last committed turn so opening
@@ -912,6 +938,53 @@ export function ChatDetailPane({
 		// the threshold for batch E (glasses controller wiring).
 	})
 	const isSttMode = session?.inputMode === 'stt'
+
+	// Stop the STT session if the user backs out while listening. Without
+	// this the toolkit hook keeps the WS / mic open and the listening
+	// animation stays on screen even after the chat detail unmounts.
+	// stt.stop() is idempotent for non-listening states.
+	const sttStopRef = useRef(stt.stop)
+	sttStopRef.current = stt.stop
+	useEffect(() => {
+		return () => {
+			sttStopRef.current()
+		}
+	}, [])
+
+	// Glasses input-region hint replaces the blinking cursor when STT
+	// mode is on and there's no draft yet. Tells the user what gesture
+	// to make instead of staring at a cursor that doesn't apply during
+	// dictation. Cleared (returns to cursor) when text mode is on or
+	// when actual draft content lands.
+	useEffect(() => {
+		if (!isSttMode) {
+			void glassesApp.setChatPromptHint(null)
+			void glassesApp.setChatPromptCursorSuppressed(false)
+			return
+		}
+		// Suppress the cursor while the STT pipeline is active
+		// (connecting + listening). The absence of blink IS the
+		// "still recording" signal; once we leave listening (single-tap
+		// stop → transcript locked in) the cursor returns at the end of
+		// the draft so the user sees the standard "ready to send"
+		// affordance.
+		const sttActive = stt.state === 'listening' || stt.state === 'connecting'
+		void glassesApp.setChatPromptCursorSuppressed(sttActive)
+		if (draftText) {
+			void glassesApp.setChatPromptHint(null)
+			return
+		}
+		if (stt.state === 'listening') {
+			void glassesApp.setChatPromptHint('Listening…')
+			return
+		}
+		if (stt.state === 'connecting') {
+			void glassesApp.setChatPromptHint('Connecting…')
+			return
+		}
+		void glassesApp.setChatPromptHint('Tap to record')
+	}, [glassesApp, isSttMode, draftText, stt.state])
+
 	useEffect(() => {
 		if (!isSttMode) return
 		if (stt.state === 'listening' && stt.interimTranscript) {
@@ -988,8 +1061,12 @@ export function ChatDetailPane({
 				void stt.start()
 				return
 			}
-			// Empty + double-tap = chat-expanded. Mirrors the default
-			// chat-prompt double-tap behaviour text mode keeps.
+			// Empty + double-tap = exit listening + chat-expanded.
+			// Without the explicit stop, the toolkit hook keeps the WS /
+			// mic open and the phone-side input keeps its orange
+			// border + pulsing mic icon ("glowing" listening visuals)
+			// even after we paged off chat-prompt.
+			if (sttStateRef.current === 'listening') stt.stop()
 			void glassesApp.enterChatExpanded()
 		})
 		return () => {
@@ -1083,6 +1160,7 @@ export function ChatDetailPane({
 			sendCCPrompt(turnId, {
 				prompt: text,
 				claudeCodeSessionId: session.claudeCodeSessionId,
+				cwd: session.claudeCodeCwd,
 				appendSystemPrompt: CC_HARNESS,
 				model: resolveCCModel(session.model),
 			})
