@@ -1001,16 +1001,16 @@ function SetupHintDialog({
 				</p>
 				<ol className="text-[15px] tracking-[-0.15px] text-text mt-3 space-y-2 list-decimal pl-4">
 					<li>
-						Install the <strong>Nutshell</strong> VS Code extension and open
-						the folder you want to share, or run{' '}
-						<code className="font-mono text-[13px] bg-surface-light px-1.5 py-0.5 rounded">
-							npx nutshell-server
-						</code>{' '}
-						in a terminal.
+						Clone the server from GitHub and start it:
+						<pre className="font-mono text-[12px] bg-surface-light text-text px-2 py-1.5 rounded mt-1.5 whitespace-pre overflow-x-auto">
+{`git clone https://github.com/double-r-squared/nutshell-server.git
+cd nutshell-server
+npm install
+node bin/cli.js`}
+						</pre>
 					</li>
 					<li>
-						The terminal (or extension) prints a QR code, an IP, and an
-						API key.
+						The terminal prints a QR code, an IP, and an API key.
 					</li>
 					<li>
 						Tap{' '}
@@ -1020,6 +1020,11 @@ function SetupHintDialog({
 						here, or paste the IP and key by hand.
 					</li>
 				</ol>
+				<p className="text-[12px] text-text-muted tracking-[-0.12px] mt-3">
+					Working in VS Code? Install the Nutshell extension to register
+					each project with the server you just started — one row per
+					project on the glasses.
+				</p>
 				<div className="flex justify-end gap-2 mt-4">
 					<button
 						type="button"
