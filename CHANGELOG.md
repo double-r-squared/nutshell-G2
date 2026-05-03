@@ -2,6 +2,57 @@
 
 All notable changes to the Nutshell phone app are documented here.
 
+## 1.43.13 — SDK update from the phone
+
+- Settings → Claude Code card grows a `vX.Y.Z` badge next to the
+  title showing the installed `@anthropic-ai/claude-agent-sdk`
+  version, styled identically to the server-version badge on the
+  server card.
+- Expanded card adds an **Update SDK** button (visible only when
+  the SDK is already installed). Confirm dialog → `POST
+  /admin/sdk-update` → busy state → green/red result line
+  ("Updated from v0.2.126 → v0.2.140 · server restarting").
+  Re-probes status ~4s later so the badge picks up the new
+  version once the server's restart finishes.
+- New `SdkUpdateResult` type + `updateClaudeSdk()` client wrapper.
+- `ClaudeCodeStatus` gains `sdkVersion: string | null`.
+
+## 1.43.12 — Chat-prompt reliability
+
+- Coalesce dropped chat-prompt rebuilds. `pushChatPrompt` was
+  silently early-returning when another render was already in
+  flight, which stranded the screen at stale state for two
+  symptoms: the input region not resizing when the first STT
+  interim transcript arrived, and the visual not refreshing
+  when the user double-tap-cleared the draft. Now sets a
+  `chatPromptRebuildPending` flag and fires one trailing rebuild
+  from the `finally` block via `queueMicrotask`. Same coalescing
+  pattern even-toolkit's own `useGlasses` uses internally.
+- Voice double-tap clears without auto-restart. Stays on
+  chat-prompt; single-tap to start a fresh recording. Covers
+  both locked-in and still-listening states.
+
+## 1.43.11 — Hide sections without backing
+
+- Sessions section gated behind `hasOpenRouterKey() ||
+  getLlmCapableServer() !== null`. Without a working LLM route
+  every "new chat" / chat detail action would dead-end on a
+  routing failure; cleaner to remove the surface.
+- Projects section gated behind `getActiveServer() !== null`.
+  Projects only exist server-side; without a server there's
+  nothing to register against.
+
+## 1.43.10 — Topic chars slider actually scales
+
+- Chat-list topic strings were getting truncated twice: once at
+  session-load with `getTopicChars()` (cached per-session in a
+  useMemo), and again at render via `windowedNavText`. The first
+  truncation pinned the upper bound — once a prompt was chopped
+  to e.g. 8 chars, dragging the slider to 24 had no effect.
+  Dropped the pre-truncation; full-length sanitized prompts
+  flow through and the per-row cap is applied fresh on every
+  render.
+
 ## 1.43.1 — Stable release
 
 First 1.x release. Production usage has been driving the app long enough
