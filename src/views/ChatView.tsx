@@ -1053,20 +1053,25 @@ export function ChatDetailPane({
 		})
 		glassesApp.setChatPromptVoiceDoubleTapHandler(() => {
 			const draft = draftTextRef.current.trim()
-			if (draft) {
-				// Clear & re-record. Empty out draft + STT state, kick
-				// off a fresh recording without paging away.
+			const listening = sttStateRef.current === 'listening'
+			if (draft || listening) {
+				// Clear, no auto-restart. Covers both states the user
+				// might want to discard from:
+				//   - Locked-in transcript: text from a finished
+				//     dictation that the user wants to throw away
+				//     before re-recording.
+				//   - Still listening: interim transcript scrolling
+				//     into the draft as the user speaks; double-tap
+				//     bails out without committing.
+				// User stays on chat-prompt and can single-tap to
+				// start a fresh recording.
 				setDraftText('')
+				if (listening) stt.stop()
 				stt.reset()
-				void stt.start()
 				return
 			}
-			// Empty + double-tap = exit listening + chat-expanded.
-			// Without the explicit stop, the toolkit hook keeps the WS /
-			// mic open and the phone-side input keeps its orange
-			// border + pulsing mic icon ("glowing" listening visuals)
-			// even after we paged off chat-prompt.
-			if (sttStateRef.current === 'listening') stt.stop()
+			// Empty + idle + double-tap = chat-expanded (default
+			// chat-prompt double-tap behaviour text mode keeps).
 			void glassesApp.enterChatExpanded()
 		})
 		return () => {

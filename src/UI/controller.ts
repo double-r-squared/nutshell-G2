@@ -659,8 +659,20 @@ export class GlassesApp {
 		}
 	}
 
+	// Coalesces rebuild requests that arrive while a previous one is in
+	// flight. Without this, the second request hits the `if (rendering)
+	// return false` guard and is silently dropped — which strands the
+	// screen at whatever state the in-flight render snapshotted (e.g.
+	// filled-input height after the user double-tap-cleared the draft,
+	// or MIN-input height after the first interim STT token arrived
+	// before we got a chance to expand). Same coalescing pattern
+	// even-toolkit's `useGlasses` uses internally.
+	private chatPromptRebuildPending = false
 	private async pushChatPrompt() {
-		if (this.rendering) return false
+		if (this.rendering) {
+			this.chatPromptRebuildPending = true
+			return false
+		}
 		this.rendering = true
 		// In STT mode while empty (idle / connecting / listening) the
 		// input container only needs room for the hint string, so we
@@ -754,6 +766,11 @@ export class GlassesApp {
 			return true
 		} finally {
 			this.rendering = false
+			// Coalesced trailing rebuild — see chatPromptRebuildPending.
+			if (this.chatPromptRebuildPending) {
+				this.chatPromptRebuildPending = false
+				queueMicrotask(() => void this.pushChatPrompt())
+			}
 		}
 	}
 
