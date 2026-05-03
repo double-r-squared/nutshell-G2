@@ -45,7 +45,8 @@ import { ingestLink } from '../data-stream/from-link'
 import { ingestMarkdownRaw, isMarkdown } from '../data-stream/from-markdown'
 import { flushPersistence } from '../persistence'
 import { deleteNoteRemote } from '../client/notes-sync'
-import { getActiveServer, listAllProjects, unregisterProject } from '../client/doc-session'
+import { getActiveServer, getLlmCapableServer, listAllProjects, unregisterProject } from '../client/doc-session'
+import { hasOpenRouterKey } from '../client/server-llm'
 import { useSessions } from '../state/sessions'
 import { ChatDetailPane, SessionsListPane } from './ChatView'
 
@@ -170,6 +171,20 @@ export function NotesView() {
 	// views stay in lockstep. Phone now exposes per-row unregister via
 	// trash icon; registration still owned by the VS Code extension.
 	const projects = useMemo(() => listAllProjects(), [state, items, sessions])
+
+	// Gate the Sessions + Projects sections by what's actually usable:
+	//   - Sessions need at least one LLM route (OpenRouter key OR a
+	//     connected server reporting features.llm). Without that, every
+	//     "new chat" / chat detail action would fail; better to hide the
+	//     whole section than surface a dead UI.
+	//   - Projects only exist when a server is connected and has
+	//     registered them; without a server there's nothing to show.
+	// Both checks read fresh on each render — useAppBump triggers
+	// re-renders on server-connect changes, and OpenRouter key changes
+	// land via Settings (which unmounts NotesView, so re-mount picks
+	// up the new value).
+	const hasLlm = hasOpenRouterKey() || getLlmCapableServer() !== null
+	const hasServer = getActiveServer() !== null
 	const onUnregisterProject = useCallback(
 		async (serverId: string, projectId: string, name: string) => {
 			const ok = window.confirm(`Unregister project "${name}"?`)
@@ -415,21 +430,26 @@ export function NotesView() {
 
 			<Divider className="mt-2 opacity-60" />
 
-			{/* Sessions section — chat sessions list. Sortable, drag-
-			    anywhere on the card (existing pattern in SessionsListPane).
-			    Tap a card → opens ChatDetailPane via setPane. Tap header
-			    text to collapse. */}
-			<SectionHeader
-				storageKey="sessions"
-				title="Sessions"
-				count={sessions.length}
-				collapsed={sessionsCollapsed}
-				onToggle={toggleSessions}
-			/>
-			{!sessionsCollapsed && (
-				<SessionsListPane
-					onOpen={(id) => setPane({ kind: 'chat-detail', sessionId: id })}
-				/>
+			{/* Sessions section — chat sessions list. Hidden entirely when
+			    no LLM route is available (no OpenRouter key + no
+			    connected server with features.llm); without one, every
+			    "new chat" or session detail would dead-end on a routing
+			    failure, so cleaner to remove the surface. */}
+			{hasLlm && (
+				<>
+					<SectionHeader
+						storageKey="sessions"
+						title="Sessions"
+						count={sessions.length}
+						collapsed={sessionsCollapsed}
+						onToggle={toggleSessions}
+					/>
+					{!sessionsCollapsed && (
+						<SessionsListPane
+							onOpen={(id) => setPane({ kind: 'chat-detail', sessionId: id })}
+						/>
+					)}
+				</>
 			)}
 
 			{/* Notes feed. Each note is its own Card with two icon-buttons in
@@ -476,56 +496,60 @@ export function NotesView() {
 				)
 			)}
 
-			{/* Projects feed — mirrors the connected server's project
-			    list. The VS Code extension owns registration; the phone
-			    can unregister via the per-row trash icon. To view a
-			    project's files the user navigates through the glasses. */}
-			<SectionHeader
-				storageKey="projects"
-				title="Projects"
-				count={projects.length}
-				collapsed={projectsCollapsed}
-				onToggle={toggleProjects}
-			/>
-			{!projectsCollapsed && (
-				projects.length === 0 ? (
-					<Card>
-						<EmptyState
-							icon={<IcEditNew width={28} height={28} />}
-							title="No projects"
-							description="Register projects through the VS Code extension."
-						/>
-					</Card>
-				) : (
-					<div className="flex flex-col gap-3">
-						{projects.map((p) => (
-							<Card
-								key={`${p.serverId}:${p.projectId}`}
-								className="shadow-md"
-							>
-								<div className="flex items-start justify-between gap-3">
-									<div className="min-w-0 flex-1">
-										<div className="text-default-title text-text break-words">
-											{p.name}
-										</div>
-										<div className="text-[13px] text-text-dim tracking-[-0.13px] mt-1">
-											{p.fileCount} file{p.fileCount === 1 ? '' : 's'}
-										</div>
-									</div>
-									<button
-										type="button"
-										onClick={() => void onUnregisterProject(p.serverId, p.projectId, p.name)}
-										aria-label={`Unregister ${p.name}`}
-										title="Unregister project"
-										className="size-8 inline-flex items-center justify-center rounded-[6px] text-negative hover:bg-negative-alpha transition-colors shrink-0"
-									>
-										<IcEditTrash width={18} height={18} />
-									</button>
-								</div>
+			{/* Projects feed — only shown when a server is connected,
+			    since projects only exist server-side. With no server
+			    there's nothing to register against and no list to
+			    display, so the section adds nothing but visual noise. */}
+			{hasServer && (
+				<>
+					<SectionHeader
+						storageKey="projects"
+						title="Projects"
+						count={projects.length}
+						collapsed={projectsCollapsed}
+						onToggle={toggleProjects}
+					/>
+					{!projectsCollapsed && (
+						projects.length === 0 ? (
+							<Card>
+								<EmptyState
+									icon={<IcEditNew width={28} height={28} />}
+									title="No projects"
+									description="Register projects through the VS Code extension."
+								/>
 							</Card>
-						))}
-					</div>
-				)
+						) : (
+							<div className="flex flex-col gap-3">
+								{projects.map((p) => (
+									<Card
+										key={`${p.serverId}:${p.projectId}`}
+										className="shadow-md"
+									>
+										<div className="flex items-start justify-between gap-3">
+											<div className="min-w-0 flex-1">
+												<div className="text-default-title text-text break-words">
+													{p.name}
+												</div>
+												<div className="text-[13px] text-text-dim tracking-[-0.13px] mt-1">
+													{p.fileCount} file{p.fileCount === 1 ? '' : 's'}
+												</div>
+											</div>
+											<button
+												type="button"
+												onClick={() => void onUnregisterProject(p.serverId, p.projectId, p.name)}
+												aria-label={`Unregister ${p.name}`}
+												title="Unregister project"
+												className="size-8 inline-flex items-center justify-center rounded-[6px] text-negative hover:bg-negative-alpha transition-colors shrink-0"
+											>
+												<IcEditTrash width={18} height={18} />
+											</button>
+										</div>
+									</Card>
+								))}
+							</div>
+						)
+					)}
+				</>
 			)}
 		</div>
 	)
