@@ -41,9 +41,34 @@ Scroll the temple to jump between sections; the preview updates as you go.
 
 **Ask overlay** — while reading, single-tap or look up to bring up a half-screen bordered overlay at the top of the display that listens for a voice question. Hold for at least a second, then single-tap to send; double-tap dismisses. Reading stays visible in the bottom half behind it. Every question is persisted to the current note's QA Bank — even if you dismiss before the answer lands.
 
+![Ask overlay listening, with reading content visible below](assets/glasses_20260502212214.png)
+
 If the model can't be reached or your utterance was too short, the QA Bank shows a short `ERROR: …` entry so you can see what happened. Those entries are *ephemeral* — they clear the next time you open the app. Any Ask that was still in flight when the app was closed is also dropped on restart rather than left as a stuck "Thinking…".
 
 **QA Bank overlay** — while reading, look down to open a half-screen list of every Q&A saved against the current note, rendered at the bottom of the display. Scroll to highlight, tap an entry to view the full question and answer, double-tap to dismiss.
+
+## Chat
+
+Chat sessions live alongside notes — pick a question, see the reply scroll
+in, scroll the temple to walk back through the thread. Backs onto OpenRouter,
+your local Ollama, or a Claude Code session resumed from disk; pick per
+session.
+
+**Chat list** — split view. Prompts on the left, the latest reply on the
+right; scroll to walk through the conversation.
+
+![Chat list with prompts on the left and the current reply on the right](assets/glasses_20260502212854.png)
+
+**Chat expanded** — single-tap a prompt to drop into fullscreen reply text,
+same gesture vocabulary as the reading screen.
+
+![Chat expanded — fullscreen reply with code](assets/glasses_20260502213208.png)
+
+**Voice input** — turn on STT in the session's input mode and the bottom of
+the chat-prompt input region replaces the cursor with "Tap to record" /
+"Listening…" so you can dictate hands-free instead of typing on the phone.
+
+![Chat-prompt input region in STT mode showing "Tap to record"](assets/glasses_20260502213203.png)
 
 ## Head gestures
 
