@@ -86,7 +86,7 @@ import {
 	setTopicChars,
 	setTopicSplit,
 } from '../client/glasses-layout'
-import { trunc, sanitize } from '../UI/text-utils'
+import { sanitize } from '../UI/text-utils'
 import { STARTUP_TEXT_BYTES } from '../UI/constants'
 
 // System prompts per verbosity level. All three share the HUD's plain-
@@ -1081,15 +1081,18 @@ export function ChatDetailPane({
 	const _vadSilenceMs = useRef(getVadSilenceMs())
 	void _vadSilenceMs
 
-	// Pre-truncated topic strings the glasses can render verbatim.
-	// Using getTopicChars so the user's overview-nav width budget
-	// applies here too — same proportional-font cap.
+	// Sanitized full-length topic strings. The controller truncates per
+	// row inside windowedNavText using getTopicChars() at render time,
+	// so we must NOT pre-truncate here — otherwise dragging the topic-
+	// chars slider above the cap that was active when this memo first
+	// ran has no visible effect (the strings have already lost their
+	// tails). Sanitize + collapse whitespace only; cap is enforced
+	// downstream.
 	const topics = useMemo(() => {
 		if (!session) return [] as string[]
-		const cap = getTopicChars()
 		return session.turns
 			.map((t) => sanitize(t.prompt).replace(/\s+/g, ' ').trim())
-			.map((p) => trunc(p || '(empty)', cap))
+			.map((p) => p || '(empty)')
 	}, [session])
 
 	const streamText = useMemo(() => {

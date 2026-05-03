@@ -78,7 +78,6 @@ import {
 	CHAT_INPUT_HEIGHT_MIN,
 	getChatInputHeight,
 	getPreviewChars,
-	getTopicChars,
 	getTopicSplit,
 } from '../client/glasses-layout'
 import { getSessions, markSessionActive } from '../state/sessions'
@@ -473,7 +472,7 @@ export class GlassesApp {
 		// unselected is two leading spaces (preserves alignment).
 		const labels = listLabelsForMenu(this.state.menuTarget)
 		const MENU_W = 160
-		const MENU_Y = TIME_H - 20
+		const MENU_Y = TIME_H - 35
 		// Bumped per-row height — extends the list container further
 		// down the screen so chat / notes have visible breathing room
 		// instead of being cramped against the time strip. Stays well
@@ -482,7 +481,7 @@ export class GlassesApp {
 		const MENU_ROW_H = 75
 		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * MENU_ROW_H + 8)
 		const menu = new ListContainerProperty({
-			xPosition: LEFT_MARGIN,
+			xPosition: LEFT_MARGIN - 5,
 			yPosition: MENU_Y,
 			width: MENU_W,
 			height: MENU_H,
@@ -890,10 +889,13 @@ export class GlassesApp {
 			title: session.title,
 			turns: session.turns.length,
 		})
-		const cap = getTopicChars()
+		// Sanitized full-length prompts; windowedNavText below applies
+		// the per-row cap at render time. Pre-truncating here would
+		// cap the slider's effective range to whatever value was
+		// active at session-open time.
 		const topics = session.turns
 			.map((t) => sanitize(t.prompt).replace(/\s+/g, ' ').trim())
-			.map((p) => trunc(p || '(empty)', cap))
+			.map((p) => p || '(empty)')
 		const selectedIndex = Math.max(0, topics.length - 1)
 		const streamText = streamTextForTurn(session.turns[selectedIndex])
 		markSessionActive(session.id)
