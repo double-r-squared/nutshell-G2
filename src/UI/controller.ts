@@ -438,19 +438,19 @@ export class GlassesApp {
 		})
 		this.rendering = true
 		const status = formatMenuTime(this.state.batteryLevel)
-		// Top-right corner placement — pulls the menu out of the user's
+		// Top-left corner placement — pulls the menu out of the user's
 		// central field of view so they can keep working / walking /
 		// whatever and still glance the time + chat/notes options
 		// peripherally. Time stacked above the chat/notes list, both
-		// right-aligned to the same x so they read as one column.
-		// Margin from the right edge is a few pixels so glyphs don't
+		// left-aligned to the same x so they read as one column.
+		// Margin from the left edge is a few pixels so glyphs don't
 		// kiss the bezel.
-		const RIGHT_MARGIN = 6
-		const TIME_W = 160
-		const TIME_H = 32
-		const TIME_Y = 4
+		const LEFT_MARGIN = 6
+		const TIME_W = 200
+		const TIME_H = 40
+		const TIME_Y = 0
 		const time = new TextContainerProperty({
-			xPosition: W - TIME_W - RIGHT_MARGIN,
+			xPosition: LEFT_MARGIN,
 			yPosition: TIME_Y,
 			width: TIME_W,
 			height: TIME_H,
@@ -474,12 +474,14 @@ export class GlassesApp {
 		const labels = listLabelsForMenu(this.state.menuTarget)
 		const MENU_W = 160
 		const MENU_Y = TIME_Y + TIME_H + 2
-		// Cap the list height at what two rows actually need so the
-		// container doesn't reserve dead space below. ~36 px per row
-		// matches the menu list's default itemHeight on G2.
-		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * 38 + 8)
+		// 57 px per row is the smallest height that keeps the SDK from
+		// flipping the list into scroll mode (the row-truncation
+		// indicator appears below ~50). Two rows × 57 + small padding
+		// fits the chat / notes list cleanly without leaving dead space.
+		const MENU_ROW_H = 57
+		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * MENU_ROW_H + 8)
 		const menu = new ListContainerProperty({
-			xPosition: W - MENU_W - RIGHT_MARGIN,
+			xPosition: LEFT_MARGIN,
 			yPosition: MENU_Y,
 			width: MENU_W,
 			height: MENU_H,
