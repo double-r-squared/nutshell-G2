@@ -8,14 +8,18 @@ What if all of that was already in your field of view, distilled down to what ma
 
 ## What it does
 
-Nutshell accepts any document — PDFs, articles, links, photos, even your own voice — and turns them into a simple, readable stream on your Even Realities glasses.
+Nutshell pairs your G2 glasses with the AI tools you already use — Claude Code sessions, OpenRouter chats, your project docs — and surfaces them as a glanceable HUD overlay. Drop in PDFs, articles, links, photos, even your own voice; turns them into a readable stream on your Even Realities glasses.
 
-- **Universal input.** Drop in a file, URL, or image. Nutshell handles the rest.
-- **Simple glasses UI.** Home, overview, reading — plus Ask and QA Bank overlays. Scroll, click, done.
-- **Hands-free gestures.** Look up to Ask a voice question, look down to open the QA Bank for the current note.
-- **AI-enhanced.** Summaries and Q&A so you only read what matters. Every Q&A is saved per-note.
+- **Claude Code on the go.** Resume any on-disk Claude Code session from your phone. Voice-driven prompts, tool-use confirmations on the glasses, replies stream back at HUD speed.
+- **Chat sessions.** Multi-turn conversations against OpenRouter, your local Ollama, or a resumed Claude Code thread — pick per session.
+- **Voice input (STT).** Tap to record on the glasses; faster-whisper running on the connected Nutshell server transcribes the audio and lands it in the prompt.
+- **AI-enhanced reading.** Summaries on every note, voice-Ask anytime, every Q&A saved per-note.
+- **Hands-free gestures.** Look up to Ask, look down for the QA Bank — both off by default, opt in with a one-time calibration.
+- **Live project docs.** The Nutshell VS Code extension streams your repo's docs folder to the glasses; one row per project on the home screen.
+- **Universal input.** Drop in a file, URL, or image — Nutshell handles the ingest.
 - **Save your notes.** One-click markdown export, straight to disk.
-- **Live project docs + browser URL relay.** Connect to a local Nutshell server to stream a docs folder to the glasses and to receive URLs from the browser extension with one click. Optionally runs against a local LLM via Ollama so you don't need an OpenRouter key. See [`docs/nutshell-server/architecture.md`](docs/nutshell-server/architecture.md).
+- **Usage tracking.** A dedicated Usage page surfaces `% of Claude session` / `% of Claude week` / `% of OpenRouter credits` against the plan tier you configured.
+- **Encrypted, local.** AES-256-GCM transport with a pre-shared key. Optional Ollama integration lets you skip OpenRouter entirely.
 
 ## Phone view
 

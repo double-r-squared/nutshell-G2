@@ -445,19 +445,19 @@ export class GlassesApp {
 		// left-aligned to the same x so they read as one column.
 		// Margin from the left edge is a few pixels so glyphs don't
 		// kiss the bezel.
-		const LEFT_MARGIN = 6
+		const LEFT_MARGIN = 16
 		const TIME_W = 200
 		const TIME_H = 40
 		const TIME_Y = 0
 		const time = new TextContainerProperty({
-			xPosition: LEFT_MARGIN,
+			xPosition: LEFT_MARGIN + 10,
 			yPosition: TIME_Y,
 			width: TIME_W,
 			height: TIME_H,
 			borderWidth: 0,
 			borderColor: 0,
 			borderRadius: 0,
-			paddingLength: 4,
+			paddingLength: 0,
 			containerID: MENU_TIME_ID,
 			containerName: 'menu-time',
 			isEventCapture: 0,
@@ -473,12 +473,12 @@ export class GlassesApp {
 		// unselected is two leading spaces (preserves alignment).
 		const labels = listLabelsForMenu(this.state.menuTarget)
 		const MENU_W = 160
-		const MENU_Y = TIME_Y + TIME_H + 2
+		const MENU_Y = TIME_H - 20
 		// 57 px per row is the smallest height that keeps the SDK from
 		// flipping the list into scroll mode (the row-truncation
 		// indicator appears below ~50). Two rows × 57 + small padding
 		// fits the chat / notes list cleanly without leaving dead space.
-		const MENU_ROW_H = 57
+		const MENU_ROW_H = 20
 		const MENU_H = Math.min(H - MENU_Y - 4, labels.length * MENU_ROW_H + 8)
 		const menu = new ListContainerProperty({
 			xPosition: LEFT_MARGIN,
