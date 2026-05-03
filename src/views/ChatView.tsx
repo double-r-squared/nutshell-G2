@@ -42,6 +42,7 @@ import {
 	renameSession,
 	reorderSessions,
 	seedTurns,
+	syncImportedTurns,
 	useSessions,
 } from '../state/sessions'
 import {
@@ -1239,6 +1240,37 @@ export function ChatDetailPane({
 			})))
 		})()
 	}, [session])
+
+	// Cross-device + completed-while-away polling. While the chat detail
+	// is open, refetch the on-disk JSONL turns every 30 s and merge any
+	// new turns we don't have locally (syncImportedTurns leaves local
+	// alone if it's already at-or-ahead of the server's view, so this
+	// won't fight with locally-committed turns or in-flight pending
+	// state). Polling stops when the screen closes — no background
+	// drain.
+	useEffect(() => {
+		if (!session) return
+		if (!isClaudeCodeSession(session)) return
+		if (!session.claudeCodeSessionId) return
+		const ccSessionId = session.claudeCodeSessionId
+		const refetch = async () => {
+			const imported = await fetchClaudeCodeTurns(ccSessionId)
+			if (!imported) return
+			syncImportedTurns(session.id, imported.map((t) => ({
+				id: t.id,
+				prompt: t.prompt,
+				reply: t.reply,
+				createdAt: t.createdAt,
+				toolEvents: narrowToolEvents(t.toolEvents),
+			})))
+		}
+		// Run once immediately on mount (handles "I came back to a
+		// session that had a turn complete while I was away") then
+		// every 30 s while the user is on this screen.
+		void refetch()
+		const interval = window.setInterval(() => void refetch(), 30_000)
+		return () => window.clearInterval(interval)
+	}, [session?.id, session?.claudeCodeSessionId, session?.provider, session])
 
 	// Hand the glasses the right chat screen on mount + re-seed when
 	// session/turn count changes. Empty session → chat-prompt directly

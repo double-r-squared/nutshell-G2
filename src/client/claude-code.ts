@@ -59,6 +59,34 @@ export function setDefaultClaudeCodeModel(value: string | undefined): void {
 	setItem(DEFAULT_MODEL_KEY, value)
 }
 
+// Server-side reconnect window — how long the server holds an in-flight
+// chat-prompt buffer after a WS drops, so the phone can re-attach and
+// resume the live stream where it left off. After this window the
+// server-side buffer is dropped (the JSONL still has the completed
+// turn — the chat detail's polling layer picks it up on next visit).
+//
+// Stored locally; phone passes the configured value in the
+// prompt-claude-code frame so the server applies it per-turn.
+//
+// Default 5 minutes. Range 1–30. Anything outside is clamped on read.
+const ORPHAN_TTL_KEY = 'nutshell:cc:orphan-ttl-minutes'
+export const ORPHAN_TTL_MIN = 1
+export const ORPHAN_TTL_MAX = 30
+export const ORPHAN_TTL_DEFAULT = 5
+
+export function getCCOrphanTtlMinutes(): number {
+	const raw = getItem(ORPHAN_TTL_KEY)
+	if (!raw) return ORPHAN_TTL_DEFAULT
+	const n = Number.parseInt(raw, 10)
+	if (!Number.isFinite(n)) return ORPHAN_TTL_DEFAULT
+	return Math.min(Math.max(n, ORPHAN_TTL_MIN), ORPHAN_TTL_MAX)
+}
+
+export function setCCOrphanTtlMinutes(value: number): void {
+	const clamped = Math.min(Math.max(Math.floor(value), ORPHAN_TTL_MIN), ORPHAN_TTL_MAX)
+	setItem(ORPHAN_TTL_KEY, String(clamped))
+}
+
 // Convenience for the chat send path — picks the per-session model
 // when set, otherwise the global default, otherwise undefined (SDK
 // default). Caller shouldn't fall back further; the SDK has its own

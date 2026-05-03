@@ -230,6 +230,40 @@ export function seedTurns(sessionId: string, turns: Turn[]): Session | null {
 	return updated
 }
 
+// Reconcile local session.turns with a fetched view from the server's
+// JSONL (used by the chat-detail polling loop for cross-device updates
+// + completed-while-away recovery). Logic:
+//
+//   - fetched.length > local.length → server has new turns we don't
+//     have. Replace local with fetched. The new turns came either
+//     from another device touching the same session or from the
+//     server's own SDK completing an orphaned in-flight turn.
+//   - fetched.length === local.length → in sync. Leave alone (avoid
+//     thrashing identity in case object refs would change).
+//   - fetched.length < local.length → local has a turn the server
+//     doesn't know about yet (just-committed locally, not yet
+//     reflected in the JSONL the server returns; or, in phase 2, an
+//     in-flight pending). Leave local alone.
+//
+// Returns the resulting Session, or null if the sessionId isn't
+// known. No-op (returns existing) when nothing changed.
+export function syncImportedTurns(sessionId: string, fetched: Turn[]): Session | null {
+	const items = load()
+	const idx = items.findIndex((s) => s.id === sessionId)
+	if (idx < 0) return null
+	const cur = items[idx]
+	if (fetched.length <= cur.turns.length) return cur
+	const updated: Session = {
+		...cur,
+		turns: fetched,
+		lastActiveAt: Date.now(),
+	}
+	const next = [...items]
+	next[idx] = updated
+	save(next)
+	return updated
+}
+
 // Update top-level fields on a session (title, tokenRateMs, etc.).
 // Same shape as patchTurn but for the session itself; renameSession is
 // the convenience wrapper for the title field.

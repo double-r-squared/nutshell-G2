@@ -60,8 +60,12 @@ import {
 import { ModelPickerDialog } from '../components/ModelPickerDialog'
 import {
 	CLAUDE_CODE_MODELS,
+	ORPHAN_TTL_MAX,
+	ORPHAN_TTL_MIN,
+	getCCOrphanTtlMinutes,
 	getClaudeCodeStatus,
 	getDefaultClaudeCodeModel,
+	setCCOrphanTtlMinutes,
 	setDefaultClaudeCodeModel,
 	updateClaudeSdk,
 	type ClaudeCodeStatus,
@@ -1128,6 +1132,7 @@ function LlmRoutingControls() {
 	// → input snaps back to its prior value), making it impossible to
 	// backspace from "5" to type a new digit.
 	const [retryRaw, setRetryRaw] = useState(() => String(getLocalRetryCount()))
+	const [orphanTtlRaw, setOrphanTtlRaw] = useState(() => String(getCCOrphanTtlMinutes()))
 
 	const onModeChange = useCallback(
 		(next: RoutingMode) => {
@@ -1162,6 +1167,27 @@ function LlmRoutingControls() {
 		}
 	}, [retryRaw])
 
+	// Same edit-tolerant pattern as retry: persist on every valid
+	// in-range keystroke, snap back to the last persisted value on
+	// blur if the field is left empty or out of bounds.
+	const onOrphanTtlChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+		const raw = e.target.value
+		setOrphanTtlRaw(raw)
+		const n = Number.parseInt(raw, 10)
+		if (Number.isFinite(n) && n >= ORPHAN_TTL_MIN && n <= ORPHAN_TTL_MAX) {
+			setCCOrphanTtlMinutes(n)
+		}
+	}, [])
+
+	const onOrphanTtlBlur = useCallback(() => {
+		const n = Number.parseInt(orphanTtlRaw, 10)
+		if (!Number.isFinite(n) || n < ORPHAN_TTL_MIN || n > ORPHAN_TTL_MAX) {
+			setOrphanTtlRaw(String(getCCOrphanTtlMinutes()))
+		} else {
+			setOrphanTtlRaw(String(n))
+		}
+	}, [orphanTtlRaw])
+
 	return (
 		<div className="flex flex-col gap-3">
 			<div>
@@ -1192,6 +1218,15 @@ function LlmRoutingControls() {
 							on schema failure before giving up. Only matters with no
 							OpenRouter fallback.
 						</p>
+						<p>
+							<strong>Reconnect window</strong> — for Claude Code chats,
+							how long the server holds an in-flight reply after the phone
+							disconnects (screen off, app backgrounded, network blip). If
+							you come back inside the window the live stream resumes where
+							it left off; after it, the buffer is dropped — the completed
+							turn is still on disk and the next chat-detail poll picks it
+							up.
+						</p>
 					</InfoPopover>
 				</div>
 				<SegmentedControl
@@ -1219,6 +1254,24 @@ function LlmRoutingControls() {
 					value={retryRaw}
 					onChange={onRetryChange}
 					onBlur={onRetryBlur}
+					className="w-16 text-center"
+				/>
+			</div>
+			{/* Reconnect window — Claude Code orphan-buffer TTL in minutes.
+			    Server holds the in-flight chat-prompt buffer for this long
+			    after a WS drops so a returning phone can resume the live
+			    stream. After it, the buffer is dropped (the JSONL still
+			    has the completed turn — chat-detail polling backfills it). */}
+			<div className="flex items-center justify-between gap-3">
+				<span className="text-default-title text-text">Reconnect window (min)</span>
+				<Input
+					type="number"
+					min={ORPHAN_TTL_MIN}
+					max={ORPHAN_TTL_MAX}
+					step={1}
+					value={orphanTtlRaw}
+					onChange={onOrphanTtlChange}
+					onBlur={onOrphanTtlBlur}
 					className="w-16 text-center"
 				/>
 			</div>
