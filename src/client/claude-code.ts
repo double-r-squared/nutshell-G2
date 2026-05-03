@@ -159,6 +159,7 @@ export interface ClaudeUsageBucket {
 	spent_usd: number
 	tokens_in: number
 	tokens_out: number
+	messages: number
 }
 export interface ClaudeUsage {
 	session: ClaudeUsageBucket
@@ -182,11 +183,13 @@ export async function getClaudeUsage(): Promise<ClaudeUsage | null> {
 				spent_usd: Number(body.session.spent_usd) || 0,
 				tokens_in: Number(body.session.tokens_in) || 0,
 				tokens_out: Number(body.session.tokens_out) || 0,
+				messages: Number(body.session.messages) || 0,
 			},
 			week: {
 				spent_usd: Number(body.week.spent_usd) || 0,
 				tokens_in: Number(body.week.tokens_in) || 0,
 				tokens_out: Number(body.week.tokens_out) || 0,
+				messages: Number(body.week.messages) || 0,
 			},
 			generatedAt: Number(body.generatedAt) || Date.now(),
 			sessionStart: Number(body.sessionStart) || 0,

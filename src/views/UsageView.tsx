@@ -43,8 +43,8 @@ export function UsageView() {
 	}, [refresh])
 
 	const limits = getActivePlanLimits()
-	const sessionPct = usage ? Math.min(100, (usage.session.spent_usd / limits.sessionUsd) * 100) : 0
-	const weekPct = usage ? Math.min(100, (usage.week.spent_usd / limits.weekUsd) * 100) : 0
+	const sessionPct = usage ? Math.min(100, (usage.session.messages / limits.sessionMsgs) * 100) : 0
+	const weekPct = usage ? Math.min(100, (usage.week.messages / limits.weekMsgs) * 100) : 0
 	// OpenRouter "balance" bar fills as you spend — pct used relative
 	// to total credits added. Mirrors the Claude bars (more filled =
 	// less remaining) so the page reads consistently.
@@ -78,8 +78,11 @@ export function UsageView() {
 								? `5-hour rolling window · resets ${formatRelative(usage.sessionStart + 5 * 60 * 60 * 1000)}`
 								: ''
 						}
-						spent={usage?.session.spent_usd ?? 0}
-						limit={limits.sessionUsd}
+						countLabel={
+							usage
+								? `${usage.session.messages} / ${limits.sessionMsgs} msgs`
+								: ''
+						}
 						pct={sessionPct}
 						color={ANTHROPIC_ORANGE}
 						loading={loading && !usage}
@@ -91,8 +94,11 @@ export function UsageView() {
 								? `7-day rolling window · resets ${formatRelative(usage.weekStart + 7 * 24 * 60 * 60 * 1000)}`
 								: ''
 						}
-						spent={usage?.week.spent_usd ?? 0}
-						limit={limits.weekUsd}
+						countLabel={
+							usage
+								? `${usage.week.messages} / ${limits.weekMsgs} msgs`
+								: ''
+						}
 						pct={weekPct}
 						color={ANTHROPIC_ORANGE}
 						loading={loading && !usage}
@@ -104,8 +110,9 @@ export function UsageView() {
 								? `${formatUsd(credits.remaining)} remaining of ${formatUsd(credits.totalCredits)}`
 								: 'No OpenRouter key — set one in Settings'
 						}
-						spent={credits?.totalUsage ?? 0}
-						limit={credits?.totalCredits ?? 1}
+						countLabel={
+							credits ? `${formatUsd(credits.totalUsage)} / ${formatUsd(credits.totalCredits)}` : '—'
+						}
 						pct={orPct}
 						color={OPENROUTER_BLUE}
 						loading={loading && !credits}
@@ -128,8 +135,7 @@ export function UsageView() {
 function UsageBar({
 	label,
 	sublabel,
-	spent,
-	limit,
+	countLabel,
 	pct,
 	color,
 	loading,
@@ -137,8 +143,7 @@ function UsageBar({
 }: {
 	label: string
 	sublabel: string
-	spent: number
-	limit: number
+	countLabel: string
 	pct: number
 	color: string
 	loading: boolean
@@ -149,7 +154,7 @@ function UsageBar({
 			<div className="flex items-baseline justify-between gap-2">
 				<span className="text-default-title text-text">{label}</span>
 				<span className="text-[12px] tabular-nums text-text-dim">
-					{unavailable ? '—' : `${formatUsd(spent)} / ${formatUsd(limit)}`}
+					{unavailable ? '—' : countLabel}
 				</span>
 			</div>
 			<div
@@ -207,28 +212,28 @@ function PlanTierCard({
 					</span>
 				</div>
 				<div className="grid grid-cols-2 gap-1.5">
-					<TierButton id="pro" label="Pro" hint="$5 / 5h · $140 / wk" current={tier} onPick={onTierChange} />
-					<TierButton id="max5" label="Max 5×" hint="$25 / 5h · $700 / wk" current={tier} onPick={onTierChange} />
-					<TierButton id="max20" label="Max 20×" hint="$100 / 5h · $2.8k / wk" current={tier} onPick={onTierChange} />
+					<TierButton id="pro" label="Pro" hint="45 / 5h · 300 / wk" current={tier} onPick={onTierChange} />
+					<TierButton id="max5" label="Max 5×" hint="225 / 5h · 1500 / wk" current={tier} onPick={onTierChange} />
+					<TierButton id="max20" label="Max 20×" hint="900 / 5h · 6000 / wk" current={tier} onPick={onTierChange} />
 					<TierButton id="custom" label="Custom" hint="Set your own" current={tier} onPick={onTierChange} />
 				</div>
 				{tier === 'custom' && (
 					<div className="flex flex-col gap-2 pt-1">
 						<LabeledInput
-							label="Session budget (USD, 5h window)"
+							label="Session cap (messages, 5h window)"
 							value={sessionLimit}
 							onChange={onSession}
 						/>
 						<LabeledInput
-							label="Weekly budget (USD)"
+							label="Weekly cap (messages)"
 							value={weekLimit}
 							onChange={onWeek}
 						/>
 					</div>
 				)}
 				<div className="text-[11px] text-text-muted italic">
-					Anthropic doesn't expose plan budgets in dollars — these are
-					estimates. Switch to Custom if your usage doesn't line up.
+					Anthropic publishes plan limits in messages-per-window, not
+					dollars. Switch to Custom if your tier isn't listed here.
 				</div>
 			</div>
 		</Card>
