@@ -23,6 +23,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { YellowButton } from '../components/YellowButton'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
 	setIngestStatus,
 	useIngestStatus,
@@ -185,17 +186,28 @@ export function NotesView() {
 	// up the new value).
 	const hasLlm = hasOpenRouterKey() || getLlmCapableServer() !== null
 	const hasServer = getActiveServer() !== null
+	// Unregister-project flow uses a custom modal (ConfirmDialog) so the
+	// confirm prompt matches the rest of the app's chrome rather than
+	// falling through to the native iOS / browser confirm() popup.
+	// Stash the in-flight target in state while the dialog is open.
+	const [pendingUnregister, setPendingUnregister] = useState<
+		{ serverId: string; projectId: string; name: string } | null
+	>(null)
 	const onUnregisterProject = useCallback(
-		async (serverId: string, projectId: string, name: string) => {
-			const ok = window.confirm(`Unregister project "${name}"?`)
-			if (!ok) return
-			const res = await unregisterProject(serverId, projectId)
-			if (!res.ok) {
-				console.warn(`[home] unregister failed: ${res.reason ?? 'unknown'}`)
-			}
+		(serverId: string, projectId: string, name: string) => {
+			setPendingUnregister({ serverId, projectId, name })
 		},
 		[],
 	)
+	const onConfirmUnregister = useCallback(async () => {
+		if (!pendingUnregister) return
+		const { serverId, projectId } = pendingUnregister
+		setPendingUnregister(null)
+		const res = await unregisterProject(serverId, projectId)
+		if (!res.ok) {
+			console.warn(`[home] unregister failed: ${res.reason ?? 'unknown'}`)
+		}
+	}, [pendingUnregister])
 
 	const [pickedFile, setPickedFile] = useState<File | null>(null)
 	const [urlInput, setUrlInput] = useState('')
@@ -368,6 +380,7 @@ export function NotesView() {
 	}
 
 	return (
+		<>
 		<div className="flex flex-col gap-3 p-4">
 			{/* Upload — drop zone fills with file details when a file is
 			    picked (custom FileDropZone instead of toolkit FileUpload's
@@ -552,6 +565,16 @@ export function NotesView() {
 				</>
 			)}
 		</div>
+		<ConfirmDialog
+			open={pendingUnregister !== null}
+			title={pendingUnregister ? `Unregister "${pendingUnregister.name}"?` : ''}
+			message="The project will be removed from this server. The VS Code extension can re-register it on its next heartbeat."
+			variant="danger"
+			confirmLabel="Unregister"
+			onCancel={() => setPendingUnregister(null)}
+			onConfirm={() => void onConfirmUnregister()}
+		/>
+		</>
 	)
 }
 

@@ -135,6 +135,7 @@ import { getAutoSync, peekServerLog, setAutoSync } from '../client/notes-sync'
 import { listServerFeatures, restartServer } from '../client/diagnostics'
 import { InfoPopover } from '../components/InfoPopover'
 import { BugReportCard } from '../components/BugReportCard'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
 	DirectionCalibrator,
 	type CalibrationState,
@@ -1238,6 +1239,7 @@ function ClaudeCodeCard() {
 	const [defaultModel, setDefaultModelState] = useState<string | undefined>(() => getDefaultClaudeCodeModel())
 	const [updating, setUpdating] = useState(false)
 	const [updateResult, setUpdateResult] = useState<SdkUpdateResult | null>(null)
+	const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false)
 
 	// Probe on mount so the header status dot is accurate even before
 	// the user opens the card; re-probe on each expand so opening it
@@ -1261,20 +1263,15 @@ function ClaudeCodeCard() {
 
 	// Update SDK — runs npm install + hot-restart on the server. Long-
 	// running (~30-60s); the WS will briefly disconnect during the
-	// restart and reconnect automatically. Confirms first since the
-	// action is destructive (briefly disrupts every connected client).
-	const onUpdateSdk = useCallback(async () => {
+	// restart and reconnect automatically. Confirms first via the
+	// app's ConfirmDialog so the prompt matches the rest of the app's
+	// modal chrome (instead of the native iOS confirm popup).
+	const onUpdateSdk = useCallback(() => {
 		if (updating) return
-		// TODO(ux): replace with the toolkit Dialog used elsewhere in
-		// the app — the native confirm() renders an iOS system popup
-		// which clashes with the rest of the app's custom modals.
-		// Backburner.
-		const ok = window.confirm(
-			'Update the Claude Agent SDK on the server?\n\n' +
-			'This installs the latest version and restarts the server, briefly ' +
-			'disconnecting clients. Takes ~30–60 seconds.',
-		)
-		if (!ok) return
+		setConfirmUpdateOpen(true)
+	}, [updating])
+	const onConfirmUpdate = useCallback(async () => {
+		setConfirmUpdateOpen(false)
 		setUpdating(true)
 		setUpdateResult(null)
 		try {
@@ -1290,9 +1287,10 @@ function ClaudeCodeCard() {
 		} finally {
 			setUpdating(false)
 		}
-	}, [updating])
+	}, [])
 
 	return (
+		<>
 		<Card>
 			<button
 				type="button"
@@ -1399,6 +1397,15 @@ function ClaudeCodeCard() {
 				</div>
 			)}
 		</Card>
+		<ConfirmDialog
+			open={confirmUpdateOpen}
+			title="Update Claude Agent SDK?"
+			message="Installs the latest version on the server and restarts it. Connected clients reconnect automatically. Takes ~30–60 seconds."
+			confirmLabel="Update"
+			onCancel={() => setConfirmUpdateOpen(false)}
+			onConfirm={() => void onConfirmUpdate()}
+		/>
+		</>
 	)
 }
 
