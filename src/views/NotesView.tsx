@@ -371,7 +371,15 @@ export function NotesView() {
 	// unchanged from the old standalone ChatView.
 	if (pane.kind === 'chat-detail') {
 		return (
+			// `key` forces a remount when navigating between sessions —
+			// without it React reuses the same ChatDetailPane instance
+			// across sessionId changes (forward-chevron navigation), and
+			// every useState (pending, pendingPermission, selectedIdx,
+			// draftText) carries over from the previous session. The phone
+			// then pushes stale streamText to the glasses via
+			// setChatTopics, so the bleed shows up on both surfaces.
 			<ChatDetailPane
+				key={pane.sessionId}
 				sessionId={pane.sessionId}
 				onBack={() => setPane({ kind: 'list' })}
 				onNavigate={(nextId) => setPane({ kind: 'chat-detail', sessionId: nextId })}
